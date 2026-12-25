@@ -8,6 +8,7 @@ use RuntimeException;
 final class IntegrationManager
 {
     private HttpClient $http;
+    private ?array $types = null;
 
     public function __construct(
         private Database $db,
@@ -82,11 +83,13 @@ final class IntegrationManager
             $baseUrl = rtrim($baseUrl, '/');
         }
 
+        if ($type === 'generic-api') $config = JsonFields::clean($config);
+
         $now = gmdate(DATE_ATOM);
         $stmt = $this->db->pdo()->prepare(
             'INSERT INTO integrations(id,type,name,base_url,username,secret_enc,verify_tls,config_json,enabled,last_status,last_error,last_checked_at,created_at,updated_at) '
             . 'VALUES(:id,:type,:name,:base_url,:username,:secret_enc,:verify_tls,:config_json,1,\'unknown\',\'\',NULL,:created,:updated) '
-            . 'ON CONFLICT(id) DO UPDATE SET type=excluded.type,name=excluded.name,base_url=excluded.base_url,username=excluded.username,secret_enc=excluded.secret_enc,verify_tls=excluded.verify_tls,config_json=excluded.config_json,enabled=1,updated_at=excluded.updated_at'
+            . 'ON CONFLICT(id) DO UPDATE SET type=excluded.type,name=excluded.name,base_url=excluded.base_url,username=excluded.username,secret_enc=excluded.secret_enc,verify_tls=excluded.verify_tls,config_json=excluded.config_json,enabled=1,last_status=\'unknown\',last_error=\'\',updated_at=excluded.updated_at'
         );
         $stmt->execute([
             'id' => $id,
@@ -113,6 +116,7 @@ final class IntegrationManager
             }
         }
 
+        $this->db->pdo()->prepare('DELETE FROM integration_widget_cache WHERE integration_id=?')->execute([$id]);
         return $this->publicRow($this->row($id));
     }
 
@@ -123,7 +127,7 @@ final class IntegrationManager
 
     public function test(string $id): array
     {
-        $result = $this->execute($id, 'summary');
+        $result = $this->executeUncached($id, 'summary');
         $this->updateStatus($id, 'online', '');
         return $result;
     }
@@ -138,10 +142,99 @@ final class IntegrationManager
         if (!$integration || !in_array((string)$integration['type'], ['pihole', 'adguardhome'], true)) {
             throw new RuntimeException('This integration does not expose protection controls.');
         }
-        return $this->execute($id, 'action:' . $action);
+        $result=$this->execute($id, 'action:' . $action);
+        $this->db->pdo()->prepare('DELETE FROM integration_widget_cache WHERE integration_id=?')->execute([$id]);
+        return $result;
     }
 
     public function execute(string $id, string $mode = 'summary'): array
+    {
+        return $mode === 'summary' ? $this->snapshot($id)['data'] : $this->executeUncached($id, $mode);
+    }
+
+    /**
+     * Shared short-lived summary, so that several browsers and the PenguOps
+     * collector do not query the same service twice.
+     *
+     * It expires shortly before the widget's own refresh interval. Only a real
+     * fetch moves fetched_at: reading the snapshot must never prolong it.
+     *
+     * @return array{data:array,fetched_at:int,fresh:bool}
+     */
+    public function snapshot(string $id): array
+    {
+        $lockDir = (getenv('PENGULAB_DATA_DIR') ?: dirname(__DIR__) . '/data') . '/locks';
+        if (!is_dir($lockDir)) @mkdir($lockDir, 0770, true);
+        $lock = fopen($lockDir . '/summary-' . hash('sha256', $id) . '.lock', 'c+');
+        if (!$lock) throw new RuntimeException('Cannot create integration lock.');
+        try {
+            if (!flock($lock, LOCK_EX)) throw new RuntimeException('Cannot lock integration snapshot.');
+            $integration = $this->row($id);
+            if (!$integration || !$integration['enabled'] || !$this->manifestForType((string)$integration['type'])) throw new RuntimeException('Integration unavailable.');
+            $ttl = max(3, min(30, $this->refreshSeconds($integration) - 2));
+
+            $q = $this->db->pdo()->prepare('SELECT summary_json,fetched_at FROM integration_widget_cache WHERE integration_id=?');
+            $q->execute([$id]);
+            $row = $q->fetch();
+            $age = $row ? time() - (int)$row['fetched_at'] : PHP_INT_MAX;
+            if ($age >= 0 && $age < $ttl) {
+                $cached = json_decode((string)$row['summary_json'], true);
+                if (is_array($cached)) return ['data' => $cached, 'fetched_at' => (int)$row['fetched_at'], 'fresh' => false];
+            }
+
+            // A service that is down costs a full timeout. Let concurrent requests share that result too.
+            $failure = json_decode((string)stream_get_contents($lock, null, 0), true);
+            if (is_array($failure) && ($failure['revision'] ?? '') === $integration['updated_at'] && time() - (int)($failure['at'] ?? 0) < $ttl) {
+                throw new RuntimeException((string)$failure['error']);
+            }
+            try {
+                $data = $this->executeUncached($id, 'summary');
+            } catch (\Throwable $e) {
+                ftruncate($lock, 0); rewind($lock);
+                fwrite($lock, (string)json_encode(['at' => time(), 'revision' => $integration['updated_at'], 'error' => mb_substr($e->getMessage(), 0, 500)], JSON_INVALID_UTF8_SUBSTITUTE));
+                fflush($lock);
+                throw $e;
+            }
+            ftruncate($lock, 0);
+            $now = time();
+            $this->db->pdo()->prepare('INSERT INTO integration_widget_cache(integration_id,summary_json,fetched_at) VALUES(?,?,?) ON CONFLICT(integration_id) DO UPDATE SET summary_json=excluded.summary_json,fetched_at=excluded.fetched_at')
+                ->execute([$id, json_encode($data, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $now]);
+            return ['data' => $data, 'fetched_at' => $now, 'fresh' => true];
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /** Refresh interval of an integration: saved value, else the default of its package. */
+    public function refreshSeconds(array $integration): int
+    {
+        $config = is_array($integration['config'] ?? null) ? $integration['config'] : (json_decode((string)($integration['config_json'] ?? '{}'), true) ?: []);
+        $value = $config['refresh_interval'] ?? null;
+        if (!is_numeric($value)) {
+            foreach (($this->typeInfo((string)$integration['type'])['widget_options'] ?? []) as $option) {
+                if (($option['key'] ?? '') === 'refresh_interval') $value = $option['default'] ?? null;
+            }
+        }
+        return max(5, min(300, is_numeric($value) ? (int)$value : 30));
+    }
+
+    /** Reads the JSON structure behind unsaved form values for the field mapping dialog. */
+    public function previewJson(array $input): array
+    {
+        $manifest = $this->manifestForType('generic-api');
+        if (!$manifest) throw new RuntimeException('Required PenguHub package is not installed.');
+        $url = trim((string)($input['base_url'] ?? ''));
+        $secrets = array_filter(is_array($input['secrets'] ?? null) ? array_map('strval', $input['secrets']) : [], static fn($v): bool => $v !== '');
+        $stored = $this->full(trim((string)($input['id'] ?? '')));
+        // Stored credentials are only reused for the host they were entered for.
+        $origin = static fn(string $u): string => strtolower((string)parse_url($u, PHP_URL_SCHEME) . '://' . (string)parse_url($u, PHP_URL_HOST) . ':' . (string)parse_url($u, PHP_URL_PORT));
+        if ($stored && $stored['type'] === 'generic-api' && $origin((string)$stored['base_url']) === $origin($url)) $secrets += $stored['_secrets'];
+        $connector = require $manifest['_path'] . '/connector.php';
+        return $connector(['base_url' => $url, 'username' => trim((string)($input['username'] ?? '')), 'verify_tls' => (bool)($input['verify_tls'] ?? false), '_secrets' => $secrets, 'config' => []], $this->http, 'preview');
+    }
+
+    private function executeUncached(string $id, string $mode = 'summary'): array
     {
         $integration = $this->full($id);
         if (!$integration) throw new RuntimeException('Integration not found.');
@@ -188,6 +281,7 @@ final class IntegrationManager
         $secrets = $this->secrets->decrypt((string)($row['secret_enc'] ?? ''));
         $row['config'] = json_decode((string)($row['config_json'] ?? '{}'), true) ?: [];
         $row['has_secrets'] = array_map(static fn($v): bool => $v !== '', $secrets);
+        $row['refresh_seconds'] = $this->refreshSeconds($row);
         $row['verify_tls'] = (bool)$row['verify_tls'];
         $row['enabled'] = (bool)$row['enabled'];
         unset($row['secret_enc'], $row['config_json']);
@@ -196,10 +290,9 @@ final class IntegrationManager
 
     private function typeInfo(string $type): ?array
     {
-        foreach ($this->addons->integrationTypes() as $info) {
-            if (($info['type'] ?? '') === $type) return $info;
-        }
-        return null;
+        // Asked for every listed integration; reading all manifests each time would add up.
+        if (!isset($this->types[$type])) $this->types = array_column($this->addons->integrationTypes(), null, 'type');
+        return $this->types[$type] ?? null;
     }
 
     private function manifestForType(string $type): ?array

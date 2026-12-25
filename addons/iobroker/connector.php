@@ -39,12 +39,14 @@ return static function(array $integration,HttpClient $http,string $mode='summary
         return ['entities'=>$entities];
     }
     if(str_starts_with($mode,'states:')){
-        $entities=[];
+        $entities=[];$read=0;$failed=null;
         foreach(AutomationEntity::ids(substr($mode,7)) as $id){
             if(!$allowed($id)){$entities[]=AutomationEntity::unavailable($id);continue;}
-            try{$object=$command('getObject',['id'=>$id]);$state=$command('getState',['id'=>$id]);$entities[]=$public($id,$object,$state);}
-            catch(RuntimeException $e){$entities[]=AutomationEntity::unavailable($id);}
+            try{$object=$command('getObject',['id'=>$id]);$state=$command('getState',['id'=>$id]);$entities[]=$public($id,$object,$state);$read++;}
+            catch(RuntimeException $e){$entities[]=AutomationEntity::unavailable($id);$failed=$e;}
         }
+        // Nothing could be read at all: the service is down, not every single data point.
+        if($failed&&$read===0)throw $failed;
         return ['entities'=>$entities];
     }
     if(str_starts_with($mode,'action:')){

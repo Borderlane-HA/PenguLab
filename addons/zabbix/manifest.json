@@ -1,7 +1,7 @@
 {
   "id": "zabbix",
   "name": "Zabbix",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "category": "Monitoring",
   "author": "Borderlane-HA",
   "description": "Show monitored hosts and current Zabbix problems next to the rest of your Homelab.",
@@ -70,13 +70,13 @@
       },
       {
         "key": "show_problems",
-        "label": "Probleme anzeigen",
+        "label": "Problemzahlen anzeigen",
         "type": "boolean",
         "default": true
       },
       {
         "key": "show_recent_problems",
-        "label": "Letzte Probleme anzeigen",
+        "label": "Problemliste anzeigen",
         "type": "boolean",
         "default": true
       },
@@ -107,6 +107,66 @@
             "label": "20"
           }
         ]
+      },
+      {
+        "key": "problem_sort",
+        "label": "Problemliste sortieren",
+        "type": "select",
+        "default": "severity",
+        "options": [
+          {
+            "value": "severity",
+            "label": "Schwerste zuerst"
+          },
+          {
+            "value": "newest",
+            "label": "Neueste zuerst"
+          }
+        ]
+      },
+      {
+        "key": "min_severity",
+        "label": "Mindest-Schweregrad",
+        "type": "select",
+        "default": "0",
+        "options": [
+          {
+            "value": "0",
+            "label": "Alle"
+          },
+          {
+            "value": "1",
+            "label": "ab Information"
+          },
+          {
+            "value": "2",
+            "label": "ab Warnung"
+          },
+          {
+            "value": "3",
+            "label": "ab Durchschnitt"
+          },
+          {
+            "value": "4",
+            "label": "ab Hoch"
+          },
+          {
+            "value": "5",
+            "label": "nur Katastrophe"
+          }
+        ]
+      },
+      {
+        "key": "show_acknowledged",
+        "label": "Bestätigte Probleme anzeigen",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "show_suppressed",
+        "label": "Unterdrückte Probleme anzeigen",
+        "type": "boolean",
+        "default": false
       }
     ]
   },

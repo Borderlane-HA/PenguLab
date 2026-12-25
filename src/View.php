@@ -22,8 +22,23 @@ function icon(string $name): string
     return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' . $path . '</svg>';
 }
 
+/** Dictionary and translator, inline and first in <head> so that nothing is painted untranslated. */
+function i18nHead(string $language, string $assetVersion): string
+{
+    $language = $language === 'en' ? 'en' : 'de';
+    $dict = json_decode((string)@file_get_contents(dirname(__DIR__) . '/lang/' . $language . '.json'), true);
+    $json = json_encode(['lang' => $language, 'dict' => is_array($dict) ? $dict : new \stdClass()], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP);
+    return '<script>window.PENGULAB_I18N=' . $json . ';</script><script src="assets/js/i18n.js?v=' . htmlspecialchars($assetVersion) . '"></script>';
+}
+
+function fontButton(): string
+{
+    return '<button class="topbar-font" id="fontButton" type="button" title="Schriftgröße" aria-label="Schriftgröße" aria-expanded="false"><small>A</small>A</button>';
+}
+
 function renderSidebar(AddonManager $addons, string $active = 'dashboard', ?Auth $auth = null, string $version = 'dev'): void
 {
+    $ops = $addons->enabled('penguops');
     $ipm = $addons->enabled('ipmanager') && (!$auth || $auth->canIpManager());
     $admin = !$auth || $auth->isAdmin();
     $hasIntegrations = !$auth || $auth->isAdmin() || count($auth->user()['permissions']['integrations'] ?? []) > 0;
@@ -40,10 +55,11 @@ function renderSidebar(AddonManager $addons, string $active = 'dashboard', ?Auth
         <?php if ($hasIntegrations): ?><a class="nav-item <?= $active==='integrations'?'active':'' ?>" href="./#integrations"><?= icon('plug') ?><span>Integrationen</span></a><?php endif; ?>
         <?php if ($admin): ?><a class="nav-item <?= $active==='hub'?'active':'' ?>" href="./#hub"><?= icon('store') ?><span>PenguHub</span></a><?php endif; ?>
       </nav>
-      <?php if ($ipm): ?>
+      <?php if ($ipm || $ops): ?>
       <div class="nav-section-label">ADD-ONS</div>
       <nav class="primary-nav addon-nav">
-        <a class="nav-item <?= $active==='ipmanager'?'active':'' ?>" href="./?addon=ipmanager"><?= icon('network') ?><span>IP Manager</span></a>
+        <?php if ($ops): ?><a class="nav-item <?= $active==='penguops'?'active':'' ?>" href="./?addon=penguops"><?= icon('dashboard') ?><span>PenguOps</span></a><?php endif; ?>
+        <?php if ($ipm): ?><a class="nav-item <?= $active==='ipmanager'?'active':'' ?>" href="./?addon=ipmanager"><?= icon('network') ?><span>IP Manager</span></a><?php endif; ?>
       </nav>
       <?php endif; ?>
       <div class="sidebar-spacer"></div>

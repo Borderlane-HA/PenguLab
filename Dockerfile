@@ -40,4 +40,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD php -r '$s=@file_get_contents("http://127.0.0.1:8080/"); exit($s===false?1:0);'
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["php", "-S", "0.0.0.0:8080", "-t", "/app"]
+CMD ["php", "-S", "0.0.0.0:8080", "-t", "/app", "/app/router.php"]

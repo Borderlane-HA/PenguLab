@@ -9,6 +9,9 @@ final class Auth
 {
     private const REMEMBER_COOKIE = 'pengulab_remember';
     private const REMEMBER_DAYS = 90;
+    private const FREE_ATTEMPTS = 5;
+    // Compared for unknown names so that they take as long as a wrong password.
+    private const DUMMY_HASH = '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG';
     private ?array $user = null;
 
     public function __construct(private Database $db)
@@ -25,9 +28,12 @@ final class Auth
 
     public function login(string $username, string $password, bool $remember = true): bool
     {
+        if($this->loginWait($username)>0) return false;
         $stmt=$this->db->pdo()->prepare('SELECT * FROM users WHERE username=:u AND enabled=1 LIMIT 1');
         $stmt->execute(['u'=>trim($username)]); $row=$stmt->fetch();
-        if(!is_array($row) || !password_verify($password,(string)$row['password_hash'])) return false;
+        $valid=password_verify($password,is_array($row)?(string)$row['password_hash']:self::DUMMY_HASH);
+        if(!is_array($row) || !$valid){$this->recordFailure($username);return false;}
+        $this->db->pdo()->prepare('DELETE FROM login_attempts WHERE id=:id')->execute(['id'=>$this->attemptId($username)]);
         if(password_needs_rehash((string)$row['password_hash'],PASSWORD_DEFAULT)){
             $this->db->pdo()->prepare('UPDATE users SET password_hash=:h WHERE id=:id')->execute(['h'=>password_hash($password,PASSWORD_DEFAULT),'id'=>$row['id']]);
         }
@@ -163,5 +169,26 @@ final class Auth
     }
     private function cleanupExpiredTokens(): void { $this->db->pdo()->prepare('DELETE FROM remember_tokens WHERE expires_at<=:n')->execute(['n'=>time()]); }
     private function clearRememberCookie(): void { setcookie(self::REMEMBER_COOKIE,'',['expires'=>time()-3600,'path'=>'/','secure'=>$this->secureCookie(),'httponly'=>true,'samesite'=>'Lax']);unset($_COOKIE[self::REMEMBER_COOKIE]); }
-    private function secureCookie(): bool { return !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off'; }
+    private function secureCookie(): bool
+    {
+        if(!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off')return true;
+        // Set by a TLS terminating reverse proxy; at worst a client only affects its own cookie.
+        return strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))==='https';
+    }
+
+    /** Seconds until the next attempt for this name and address is accepted. */
+    public function loginWait(string $username): int
+    {
+        $s=$this->db->pdo()->prepare('SELECT fails,last_at FROM login_attempts WHERE id=:id');$s->execute(['id'=>$this->attemptId($username)]);$row=$s->fetch();
+        if(!is_array($row)||(int)$row['fails']<self::FREE_ATTEMPTS)return 0;
+        $wait=min(900,30*(2**min(10,(int)$row['fails']-self::FREE_ATTEMPTS)));
+        return max(0,(int)$row['last_at']+$wait-time());
+    }
+    private function attemptId(string $username): string { return hash('sha256',mb_strtolower(trim($username)).'|'.(string)($_SERVER['REMOTE_ADDR']??'')); }
+    private function recordFailure(string $username): void
+    {
+        $pdo=$this->db->pdo();$now=time();
+        $pdo->prepare('DELETE FROM login_attempts WHERE last_at<:old')->execute(['old'=>$now-86400]);
+        $pdo->prepare('INSERT INTO login_attempts(id,fails,last_at) VALUES(:id,1,:t) ON CONFLICT(id) DO UPDATE SET fails=fails+1,last_at=excluded.last_at')->execute(['id'=>$this->attemptId($username),'t'=>$now]);
+    }
 }

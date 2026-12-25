@@ -27,7 +27,8 @@ const server=http.createServer((req,res)=>{let file=path.join(root,req.url.split
  const dims=()=>page.evaluate(()=>Array.from(document.querySelectorAll('.widget')).slice(0,6).map(el=>{const body=el.querySelector('.widget-body'),r=body.getBoundingClientRect();return [el.dataset.widgetId,r.width,r.height,getComputedStyle(body).padding];}));
  const initial=await dims(),timers=await page.evaluate(()=>testTimers.size);const calls=dataCalls;let cycleCalls=0;
  for(let i=0;i<12;i++){await page.click('#editLayoutBtn');assert.deepEqual(await dims(),initial);await page.click(i%2?'#saveLayoutBtn':'#cancelLayoutBtn');}
- assert.equal(await page.evaluate(()=>testTimers.size),timers);assert.equal(dataCalls,calls,'mode changes should preserve data without request bursts');cycleCalls=dataCalls-calls;
+ // The clock waits for the next full minute, so its timer may just be too short to be counted. A leak would add one per cycle.
+ assert.ok(Math.abs(await page.evaluate(()=>testTimers.size)-timers)<=1,'no leaked timers');assert.equal(dataCalls,calls,'mode changes should preserve data without request bursts');cycleCalls=dataCalls-calls;
  await page.click('#editLayoutBtn');await page.screenshot({path:path.join(require('os').tmpdir(),'pengulab-editor-preview.png')});
  const card=page.locator('[data-widget-id="clock"]');const r=await card.boundingBox();
  await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.down();await page.mouse.move(r.x+r.width/2+242,r.y+r.height/2+150,{steps:20});await page.mouse.up();
@@ -36,8 +37,8 @@ const server=http.createServer((req,res)=>{let file=path.join(root,req.url.split
  await page.click('#saveLayoutBtn');assert.deepEqual(await card.evaluate(el=>[el.style.getPropertyValue('--cx'),el.style.getPropertyValue('--cy'),el.style.getPropertyValue('--cw'),el.style.getPropertyValue('--ch')]),beforeSave);
  await page.click('#editLayoutBtn');const pos=await card.boundingBox();await page.mouse.move(pos.x+80,pos.y+40);await page.mouse.down();await page.mouse.move(pos.x+200,pos.y+80);await page.keyboard.press('Escape');await page.mouse.up();assert.deepEqual(await card.evaluate(el=>[el.style.getPropertyValue('--cx'),el.style.getPropertyValue('--cy'),el.style.getPropertyValue('--cw'),el.style.getPropertyValue('--ch')]),beforeSave);
  await page.click('[data-widget-id="io-widget"] .widget-settings');await page.waitForSelector('#haWidgetTitle');assert.match(await page.locator('.modal').innerText(),/ioBroker/);await page.click('[data-close-modal]');await page.click('#cancelLayoutBtn');
- await page.click('[data-widget-id="io-widget"] [data-auto-action]');assert.equal(actions[0].value,true);
- await page.locator('[data-widget-id="nr-widget"] input').fill('23');await page.locator('[data-widget-id="nr-widget"] input').press('Tab');await page.waitForTimeout(100);assert.equal(actions[1].value,23);
+ await page.click('[data-widget-id="io-widget"] [data-auto-action]');const clicked=Date.now();while(!actions.length&&Date.now()-clicked<3000)await page.waitForTimeout(10);assert.equal(actions[0]?.value,true);
+ await page.locator('[data-widget-id="nr-widget"] input').fill('23');await page.locator('[data-widget-id="nr-widget"] input').press('Tab');for(let i=0;i<30&&actions.length<2;i++)await page.waitForTimeout(100);assert.equal(actions[1]?.value,23);
  await page.click('#editLayoutBtn');
  // Resize, then verify the same geometry is preserved on save.
  const grip=page.locator('[data-widget-id="clock"] .widget-resize');let gr=await grip.boundingBox();

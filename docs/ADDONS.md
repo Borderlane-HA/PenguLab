@@ -114,3 +114,12 @@ Package-specific UI can still be added to PenguLab itself when a more specialize
 ## Proxmox Backup Server package
 
 The bundled `pbs` package reads the PBS management REST API and summarizes recent task states. By default it queries the last 30 days through `/api2/json/nodes/localhost/tasks` and groups backup, prune, garbage collection, sync, verify and tape tasks into error, warning and OK counters.
+
+## Public files, text size and language (2.12+)
+
+- Only `addons/<id>/assets/` is reachable from the browser (for uploaded packages `data/addons/<id>/assets/`). Everything else of a package stays private, so put scripts and styles there.
+- Use `calc(12px*var(--fs))` for font sizes. `--fs` contains the text size of the user and of the tile. Plain `px` values keep working but do not scale.
+- `integration.widget_options` may contain `refresh_interval`; its default applies until the user saves another value.
+- If a connector throws, the widget keeps the last values and is marked offline. Throw for problems that affect the whole service instead of returning empty values.
+- The interface is written in German. Add translations of your texts to `lang/en.json`; English source texts can be translated in `lang/de.json`. `{0}`, `{1}` … stand for variable parts.
+- Templates and field mapping of the Generic API package: [JSON_API.md](JSON_API.md).

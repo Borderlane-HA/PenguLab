@@ -80,6 +80,9 @@ return static function(array $integration, HttpClient $http, string $mode='summa
                 $state = $requestJson('GET', '/api/states/' . rawurlencode($entityId));
                 $entities[] = $publicEntity($state);
             } catch (RuntimeException $e) {
+                // Only a missing entity is a matter of this entity. Anything else affects the whole
+                // service and is reported as such instead of eight "unavailable" tiles.
+                if ($e->getMessage() !== 'Home Assistant returned HTTP 404.') throw $e;
                 $entities[] = [
                     'entity_id' => $entityId,
                     'domain' => (string)strtok($entityId, '.'),

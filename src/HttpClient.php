@@ -7,6 +7,13 @@ use RuntimeException;
 
 final class HttpClient
 {
+    /** One place for the version: the VERSION file. */
+    public static function userAgent(): string
+    {
+        static $agent = null;
+        return $agent ??= 'PenguLab/' . (trim((string)@file_get_contents(dirname(__DIR__) . '/VERSION')) ?: 'dev');
+    }
+
     public function request(string $method, string $url, array $options = []): array
     {
         if (!extension_loaded('curl')) {
@@ -19,7 +26,7 @@ final class HttpClient
 
         $ch = curl_init($url);
         if ($ch === false) throw new RuntimeException('Could not initialize HTTP client.');
-        $headers = ['Accept: application/json', 'User-Agent: PenguLab/2.10.0'];
+        $headers = ['Accept: application/json', 'User-Agent: ' . self::userAgent()];
         foreach (($options['headers'] ?? []) as $key => $value) {
             $headers[] = is_int($key) ? (string)$value : ($key . ': ' . $value);
         }

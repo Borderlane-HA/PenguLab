@@ -21,6 +21,10 @@ if (!$auth->check() && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset
     $csrf = (string)($_POST['csrf'] ?? '');
     if ($csrf === '' || !hash_equals((string)$ctx['csrf'], $csrf)) {
         $loginError = 'Sitzung abgelaufen. Bitte erneut versuchen.';
+    } elseif (($wait = $auth->loginWait((string)($_POST['username'] ?? ''))) > 0) {
+        http_response_code(429);
+        header('Retry-After: ' . $wait);
+        $loginError = 'Zu viele Fehlversuche. Bitte in ' . ($wait > 90 ? ceil($wait / 60) . ' Minuten' : $wait . ' Sekunden') . ' erneut versuchen.';
     } elseif (!$auth->login((string)($_POST['username'] ?? ''), (string)($_POST['password'] ?? ''), !empty($_POST['remember']))) {
         $loginError = 'Benutzername oder Passwort ist falsch.';
     } else {
@@ -30,8 +34,9 @@ if (!$auth->check() && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset
 }
 if (!$auth->check()) {
     $version = htmlspecialchars((string)($ctx['version'] ?? 'dev'));
+    $language = (string)$ctx['db']->setting('language', 'de');
     ?><!doctype html>
-    <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>PenguLab · Login</title><link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=<?= rawurlencode($version) ?>"><link rel="apple-touch-icon" href="assets/img/pengulab-logo.png?v=<?= rawurlencode($version) ?>"><link rel="stylesheet" href="assets/css/app.css?v=<?= rawurlencode($version) ?>"></head>
+    <html lang="<?= htmlspecialchars($language) ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>PenguLab · Login</title><link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=<?= rawurlencode($version) ?>"><link rel="apple-touch-icon" href="assets/img/pengulab-logo.png?v=<?= rawurlencode($version) ?>"><link rel="stylesheet" href="assets/css/app.css?v=<?= rawurlencode($version) ?>"><?= \PenguLab\i18nHead($language, rawurlencode($version)) ?></head>
     <body class="login-page"><main class="login-wrap"><section class="login-card login-card-clean"><div class="login-brand-clean"><img class="login-logo" src="assets/img/pengulab-logo.png?v=<?= rawurlencode($version) ?>" alt="PenguLab"><strong>PenguLab</strong></div><div class="eyebrow">Control Center</div><h1>Anmelden</h1><?php if($loginError!==''): ?><div class="login-error"><?= htmlspecialchars($loginError) ?></div><?php endif; ?><form method="post" autocomplete="on"><input type="hidden" name="pengulab_login" value="1"><input type="hidden" name="csrf" value="<?= htmlspecialchars((string)$ctx['csrf']) ?>"><div class="field-row"><label>Benutzername</label><input name="username" autocomplete="username" required autofocus></div><div class="field-row"><label>Passwort</label><input name="password" type="password" autocomplete="current-password" required></div><label class="remember-line"><input type="checkbox" name="remember" value="1" checked><span>Angemeldet bleiben</span></label><button class="btn primary login-button" type="submit">Anmelden</button></form><div class="login-hint">Erstanmeldung: <code>admin</code> / <code>admin</code></div></section></main></body></html><?php
     exit;
 }
@@ -48,7 +53,7 @@ $active = $addonEntry ? $addonId : 'dashboard';
 $version = (string)($ctx['version'] ?? 'dev');
 $assetVersion = rawurlencode($version);
 ?><!doctype html>
-<html lang="<?= htmlspecialchars((string)$settings['language']) ?>" data-theme="<?= htmlspecialchars((string)$settings['theme']) ?>">
+<html lang="<?= htmlspecialchars((string)$settings['language']) ?>" data-theme="<?= htmlspecialchars((string)$settings['theme']) ?>" style="--ui-fs:<?= number_format(max(0.9, min(1.5, (float)$auth->preference('font_scale', 1.0))), 2, '.', '') ?>">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -57,6 +62,7 @@ $assetVersion = rawurlencode($version);
   <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=<?= htmlspecialchars($assetVersion) ?>">
   <link rel="apple-touch-icon" href="assets/img/pengulab-logo.png?v=<?= htmlspecialchars($assetVersion) ?>">
   <link rel="stylesheet" href="assets/css/app.css?v=<?= htmlspecialchars($assetVersion) ?>">
+  <?= \PenguLab\i18nHead((string)$settings['language'], $assetVersion) ?>
 </head>
 <body class="<?= $auth->preference('sidebar_collapsed', false) ? 'sidebar-collapsed' : '' ?>">
 <div class="shell">
@@ -68,8 +74,9 @@ $assetVersion = rawurlencode($version);
         <a class="mobile-brand" href="./#dashboard"><img src="assets/img/pengulab-logo.png?v=<?= htmlspecialchars($assetVersion) ?>" alt="">PenguLab</a>
         <a class="back-link" href="./#dashboard"><?= \PenguLab\icon('back') ?> Dashboard</a>
         <div class="topbar-spacer"></div>
-        <a class="topbar-logout" href="?logout=1" title="Abmelden" aria-label="Abmelden" onclick="return confirm('Möchtest du dich wirklich abmelden?')"><?= \PenguLab\icon('logout') ?></a>
-        <button class="topbar-search" type="button" onclick="location.href='./?search=1#dashboard'"><?= \PenguLab\icon('search') ?><span>Search</span><kbd>Ctrl K</kbd></button>
+        <?= \PenguLab\fontButton() ?>
+        <a class="topbar-logout" href="?logout=1" title="Abmelden" aria-label="Abmelden" onclick="return confirm(PenguI18n.t('Möchtest du dich wirklich abmelden?'))"><?= \PenguLab\icon('logout') ?></a>
+        <button class="topbar-search" type="button" onclick="location.href='./?search=1#dashboard'"><?= \PenguLab\icon('search') ?><span>Suche</span><kbd>Ctrl K</kbd></button>
       </header>
       <main class="main addon-main">
         <?php $penguLab = $ctx; require $addonEntry; ?>
@@ -79,10 +86,11 @@ $assetVersion = rawurlencode($version);
         <button class="sidebar-open-btn" data-sidebar-open type="button" aria-label="Seitenleiste öffnen"><?= \PenguLab\icon('menu') ?></button>
         <a class="mobile-brand" href="#dashboard"><img src="assets/img/pengulab-logo.png?v=<?= htmlspecialchars($assetVersion) ?>" alt="">PenguLab</a>
         <button class="mobile-menu" id="mobileMenu" type="button" aria-label="Navigation">☰</button>
-        <button class="topbar-search" id="globalSearchButton" type="button"><?= \PenguLab\icon('search') ?><span>Search apps, IPs, integrations…</span><kbd>Ctrl K</kbd></button>
+        <button class="topbar-search" id="globalSearchButton" type="button"><?= \PenguLab\icon('search') ?><span>Apps, IPs, Integrationen suchen…</span><kbd>Ctrl K</kbd></button>
         <div class="topbar-spacer"></div>
-        <div class="health-pill"><span class="status-dot"></span><span id="healthText">PenguLab ready</span></div>
-        <a class="topbar-logout" href="?logout=1" title="Abmelden" aria-label="Abmelden" onclick="return confirm('Möchtest du dich wirklich abmelden?')"><?= \PenguLab\icon('logout') ?></a>
+        <div class="health-pill" role="status"><span class="status-dot neutral"></span><span id="healthText">PenguLab bereit</span></div>
+        <?= \PenguLab\fontButton() ?>
+        <a class="topbar-logout" href="?logout=1" title="Abmelden" aria-label="Abmelden" onclick="return confirm(PenguI18n.t('Möchtest du dich wirklich abmelden?'))"><?= \PenguLab\icon('logout') ?></a>
         <a class="avatar-btn" href="#settings" title="<?= htmlspecialchars((string)($auth->user()['username'] ?? 'User')) ?>"><?= htmlspecialchars(strtoupper(substr((string)($auth->user()['username'] ?? 'P'),0,1))) ?></a>
       </header>
       <main class="main" id="app"><div class="boot-loader"><span></span><p>PenguLab wird geladen…</p></div></main>

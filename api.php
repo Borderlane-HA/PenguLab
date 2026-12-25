@@ -32,6 +32,8 @@ if ($method !== 'GET') {
     }
 }
 
+if (!in_array($route,['addon/penguops/preview','addon/penguops/analyze'],true) && session_status()===PHP_SESSION_ACTIVE) session_write_close();
+
 try {
     switch ($route) {
         case 'bootstrap':
@@ -207,6 +209,11 @@ try {
             $result = $integrations->execute($id, 'summary');
             json_response(['ok'=>true,'interfaces'=>is_array($result['interfaces'] ?? null) ? $result['interfaces'] : [],'gateways'=>is_array($result['gateways'] ?? null) ? $result['gateways'] : []]);
 
+        case 'integrations/json-preview':
+            require_method('POST');
+            require_admin($auth);
+            json_response(['ok'=>true] + $integrations->previewJson(json_body()));
+
         case 'npmplus/hosts':
             require_method('POST');
             require_admin($auth);
@@ -294,11 +301,12 @@ try {
             if (!$auth->canIntegration($id)) json_response(['ok'=>false,'error'=>'No permission for this integration.'],403);
             $result = $integrations->action($id, $action);
             usleep(250000);
-            $summary = $integrations->execute($id, 'summary');
+            $snapshot = $integrations->snapshot($id);
+            $summary = $snapshot['data'];
             $integration = null;
             foreach ($integrations->list() as $entry) if ($entry['id'] === $id) $integration = $entry;
             if (!$integration) throw new RuntimeException('Integration not found after action.');
-            $history = persist_integration_widget_data($db, $integration, $summary);
+            $history = $snapshot['fresh'] ? persist_integration_widget_data($db, $integration, $summary, $snapshot['fetched_at']) : integration_metric_history($db, $id, (string)$integration['type']);
             $expected = $action === 'protection_enable';
             if ((bool)($summary['protection'] ?? !$expected) !== $expected) {
                 throw new RuntimeException('The service accepted the request, but the protection state did not change. Check API permissions and the integration log.');
@@ -308,8 +316,12 @@ try {
         case 'users/preference':
             require_method('POST');
             $input=json_body(); $key=(string)($input['key']??'');
-            if (!in_array($key,['sidebar_collapsed'],true)) throw new RuntimeException('Unsupported preference.');
-            $auth->setPreference($key,(bool)($input['value']??false));
+            $value=match($key){
+                'sidebar_collapsed'=>(bool)($input['value']??false),
+                'font_scale'=>round(max(0.9,min(1.5,is_numeric($input['value']??null)?(float)$input['value']:1.0)),2),
+                default=>throw new RuntimeException('Unsupported preference.'),
+            };
+            $auth->setPreference($key,$value);
             json_response(['ok'=>true,'user'=>$auth->user()]);
 
         case 'users/save':
@@ -366,7 +378,7 @@ function json_response(array $payload, int $status = 200): never
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
 
@@ -770,7 +782,7 @@ function suggested_group_name(array $apps): string
 
 function group_config(array $appIds, array $base = []): array
 {
-    $keep = array_intersect_key($base, array_flip(['mobile_order','mobile_size']));
+    $keep = array_intersect_key($base, array_flip(['mobile_order','mobile_size','font_scale']));
     $keep['app_ids'] = array_values(array_slice(array_unique(array_filter(array_map('strval',$appIds))), 0, 64));
     return $keep;
 }
@@ -1101,14 +1113,13 @@ function integration_metric_history(Database $db, string $integrationId, string 
     return ['metric'=>$metric,'a'=>$a,'b'=>$b,'timestamps'=>$timestamps];
 }
 
-function persist_integration_widget_data(Database $db, array $integration, array $summary): array
+/** Stores one counter sample. Call it for fresh data only: repeated samples would flatten the graph. */
+function persist_integration_widget_data(Database $db, array $integration, array $summary, ?int $fetchedAt = null): array
 {
     $integrationId=(string)($integration['id']??'');
     $type=(string)($integration['type']??'');
     if ($integrationId==='') return ['metric'=>'','a'=>[],'b'=>[],'timestamps'=>[]];
-    $now=time();
-    $stmt=$db->pdo()->prepare('INSERT INTO integration_widget_cache(integration_id,summary_json,fetched_at) VALUES(:id,:summary,:fetched) ON CONFLICT(integration_id) DO UPDATE SET summary_json=excluded.summary_json,fetched_at=excluded.fetched_at');
-    $stmt->execute(['id'=>$integrationId,'summary'=>json_encode($summary,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'fetched'=>$now]);
+    $now=$fetchedAt ?? time();
 
     $metric=''; $a=null; $b=null;
     if (in_array($type,['pihole','adguardhome'],true)) {
@@ -1155,6 +1166,14 @@ function widget_cache_read(Database $db, string $widgetId): array
     return $data + ['cached'=>true,'fetched_at'=>$fetched,'cache_age'=>$fetched>0?max(0,time()-$fetched):null];
 }
 
+/** Last known data of a widget whose service does not answer right now. */
+function widget_cache_stale(Database $db, string $widgetId, \Throwable $error): array
+{
+    $cache=widget_cache_read($db,$widgetId);
+    if(empty($cache['cached'])||empty($cache['kind'])) throw $error;
+    return $cache + ['stale'=>true,'error'=>$error->getMessage()];
+}
+
 function widget_cache_write(Database $db, string $widgetId, array $data): array
 {
     $now=time();
@@ -1188,9 +1207,18 @@ function widget_data(Database $db, $addons, $integrations, string $id, bool $cac
             foreach ($integrations->list() as $entry) if ($entry['id'] === $integrationId) $integration = $entry;
             if (!$integration) throw new RuntimeException('Integration not found.');
             if ($cachedOnly) return ['kind'=>'integration','integration'=>$integration] + integration_cache_payload($db,$integrationId,(string)$integration['type']);
-            $summary=$integrations->execute($integrationId,'summary');
-            $history=persist_integration_widget_data($db,$integration,$summary);
-            return ['kind'=>'integration','integration'=>$integration,'summary'=>$summary,'history'=>$history,'cached'=>false,'fetched_at'=>time(),'cache_age'=>0];
+            try {
+                $snapshot=$integrations->snapshot($integrationId);
+            } catch (\Throwable $e) {
+                // Keep the last known values, but say that they are old.
+                $old=integration_cache_payload($db,$integrationId,(string)$integration['type']);
+                if (!$old['cached']) throw $e;
+                return ['kind'=>'integration','integration'=>$integration] + $old + ['stale'=>true,'error'=>$e->getMessage()];
+            }
+            $history=$snapshot['fresh']
+                ? persist_integration_widget_data($db,$integration,$snapshot['data'],$snapshot['fetched_at'])
+                : integration_metric_history($db,$integrationId,(string)$integration['type']);
+            return ['kind'=>'integration','integration'=>$integration,'summary'=>$snapshot['data'],'history'=>$history,'cached'=>false,'fetched_at'=>$snapshot['fetched_at'],'cache_age'=>max(0,time()-$snapshot['fetched_at'])];
         case 'automation-entities':
             $integrationId=trim((string)($config['integration_id']??''));
             $integration=$integrations->full($integrationId);
@@ -1198,7 +1226,8 @@ function widget_data(Database $db, $addons, $integrations, string $id, bool $cac
             if($cachedOnly)return widget_cache_read($db,$id);
             $ids=is_array($config['entity_ids']??null)?array_values(array_slice($config['entity_ids'],0,8)):[];
             if(!$ids)throw new RuntimeException('No data points selected.');
-            $result=$integrations->execute($integrationId,'states:'.base64_encode(json_encode($ids,JSON_UNESCAPED_SLASHES)));
+            try{$result=$integrations->execute($integrationId,'states:'.base64_encode(json_encode($ids,JSON_UNESCAPED_SLASHES)));}
+            catch(\Throwable $e){return widget_cache_stale($db,$id,$e);}
             return widget_cache_write($db,$id,['kind'=>'automation','entities'=>$result['entities']??[], 'display'=>(string)($config['display']??'auto'),'show_icons'=>$config['show_icons']??true,'show_controls'=>$config['show_controls']??true]);
         case 'homeassistant-entities':
             $integrationId = trim((string)($config['integration_id'] ?? ''));
@@ -1209,7 +1238,8 @@ function widget_data(Database $db, $addons, $integrations, string $id, bool $cac
             $entityIds = is_array($config['entity_ids'] ?? null) ? array_values(array_slice(array_unique(array_filter(array_map('strval',$config['entity_ids']))),0,8)) : [];
             if ($entityIds === []) throw new RuntimeException('No Home Assistant entities selected.');
             $mode='states:' . base64_encode(json_encode($entityIds,JSON_UNESCAPED_SLASHES));
-            $result=$integrations->execute($integrationId,$mode);
+            try{$result=$integrations->execute($integrationId,$mode);}
+            catch(\Throwable $e){return widget_cache_stale($db,$id,$e);}
             $payload=[
                 'kind'=>'homeassistant',
                 'integration'=>array_diff_key($integration,['secret_enc'=>true,'_secrets'=>true,'config_json'=>true]),
@@ -1222,8 +1252,15 @@ function widget_data(Database $db, $addons, $integrations, string $id, bool $cac
         case 'rss':
             if (!$addons->enabled('rss')) throw new RuntimeException('RSS package is not installed.');
             $url = clean_url((string)($config['feed_url'] ?? ''));
-            $reader = new FeedReader();
-            return ['kind'=>'rss'] + $reader->read($url, max(1,min(15,(int)($config['limit'] ?? 6))), (bool)($config['verify_tls'] ?? true));
+            $cache = widget_cache_read($db, $id);
+            if ($cachedOnly || (!empty($cache['cached']) && $cache['cache_age'] < 240)) return $cache;
+            try{$feed = (new FeedReader())->read($url, max(1,min(15,(int)($config['limit'] ?? 6))), (bool)($config['verify_tls'] ?? true));}
+            catch(\Throwable $e){return widget_cache_stale($db,$id,$e);}
+            return widget_cache_write($db, $id, ['kind'=>'rss'] + $feed);
+        case 'penguops-health':
+            if (!$addons->enabled('penguops')) throw new RuntimeException('PenguOps ist nicht installiert.');
+            global $ctx;
+            return ['kind'=>'penguops'] + \PenguLab\OpsStore::report($ctx);
         case 'ipmanager-summary':
             if (!$addons->enabled('ipmanager')) throw new RuntimeException('IP Manager is not installed.');
             $networks = (int)$db->pdo()->query('SELECT COUNT(*) FROM ipm_networks')->fetchColumn();

@@ -18,7 +18,15 @@ It is built for people who want a fast overview, useful widgets and a setup that
 - **Useful controls** – pause DNS protection or control selected Home Assistant entities right from the dashboard.
 - **Free 8 px canvas layout** – move and resize widgets freely on desktop or iPad with the same 8 px magnetic snap horizontally and vertically; nearby tiles temporarily make room while dragging.
 - **App groups** – drag one app onto another to create a compact iPhone/iPad-style folder and keep busy dashboards tidy.
+- **Readable on every screen** – choose the text size per user and per tile; larger text never cuts off values.
+- **German and English** – switch the language in the settings.
 - **Private by design** – your data stays on your own server.
+
+## Overview
+
+<p align="center">
+  <img src="docs/images/dashboard-overview.png" alt="PenguLab dashboard overview" width="100%">
+</p>
 
 ## What you can add
 
@@ -38,7 +46,7 @@ Available integrations and add-ons include:
 - Portainer
 - RSS / Atom feeds
 - IP Manager
-- Generic JSON API widgets
+- Generic JSON API widgets — pick any value of a JSON response, with templates such as SiteWatcher ([guide](docs/JSON_API.md))
 
 Admins can also upload additional PenguHub integration packages as **ZIP files** directly in the web interface. Uploaded packages are stored in `/data/addons`, so they survive normal container updates. Only install packages from sources you trust, because an integration package may contain server-side code.
 
@@ -142,6 +150,25 @@ Password: admin
 
 Please change the password after your first login.
 
+## Security
+
+- Update to **2.12.0 or later**. Earlier Docker images served the data directory without a login. If your instance was reachable by others, change the passwords and renew the stored API tokens after updating.
+- Change the default password and publish PenguLab only through a reverse proxy with HTTPS. The proxy should send `X-Forwarded-Proto`.
+- The Docker image serves only the entry points and static assets (`router.php`). For a manual installation with PHP's built-in server use:
+
+  ```bash
+  php -S 0.0.0.0:8080 -t . router.php
+  ```
+
+- Apache uses the bundled `.htaccess`. With nginx and PHP-FPM allow only what is public:
+
+  ```nginx
+  location = / { rewrite ^ /index.php last; }
+  location ~ ^/(index|api)\.php$ { include fastcgi_params; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; fastcgi_pass unix:/run/php/php-fpm.sock; }
+  location ~ ^/(favicon\.png|assets/.+|(data/)?addons/[a-z0-9_-]+/assets/.+\.(css|js|svg|png|jpe?g|webp))$ { try_files $uri =404; }
+  location / { return 404; }
+  ```
+
 ## Screenshots
 
 ### Dashboard
@@ -159,6 +186,16 @@ Please change the password after your first login.
 ## License
 
 See [LICENSE](LICENSE).
+
+## 2.12.0: Sicherheit, Schriftgröße und stimmige Live-Werte
+
+Sicherheitsupdate für alle Docker-Installationen. Dazu einstellbare Schriftgröße, verlässliche Live- und Offline-Anzeige, neue Zabbix-Auswertung und ein JSON-Widget mit Feldauswahl. Siehe [Release Notes](RELEASE_NOTES_2.12.0.md).
+
+## 2.11.0: PenguOps Health Center
+
+PenguOps ist ein optionales PenguHub-Add-on für eine regelbasierte Teilbewertung des Homelabs. Es verwendet vorhandene Proxmox-, Docker-, Portainer-, Home-Assistant-, PBS- und weitere Integrationen, führt einen Befundverlauf und kann den freigegebenen Snapshot über Ollama, OpenAI, Claude, Gemini, IONOS AI Model Hub oder xAI erklären lassen.
+
+Das Add-on wird nach dem Update im PenguHub installiert. Docker startet Collector und AI-Worker automatisch. Hinweise für manuelle Installationen, Bewertungsgrenzen und Datenschutz stehen in den [Release Notes](RELEASE_NOTES_2.11.0.md).
 
 ## 2.10.0: Editor und Smart Home
 

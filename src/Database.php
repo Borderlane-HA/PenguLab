@@ -24,10 +24,14 @@ final class Database
             throw new RuntimeException('Could not create PenguLab data directory.');
         }
 
+        // Second line of defence for Apache if the project's own .htaccess is not used.
+        if (!is_file($this->dataDir . '/.htaccess')) @file_put_contents($this->dataDir . '/.htaccess', "Require all denied\n<FilesMatch \"\\.(css|js|svg|png|jpe?g|webp|gif|ico|woff2)$\">\n  Require all granted\n</FilesMatch>\n");
+
         $path = $this->dataDir . '/pengulab.sqlite';
         $this->pdo = new PDO('sqlite:' . $path, null, null, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_STATEMENT_CLASS => [SingleRowStatement::class],
         ]);
         $this->pdo->exec('PRAGMA foreign_keys = ON');
         $this->pdo->exec('PRAGMA journal_mode = WAL');
@@ -254,6 +258,11 @@ CREATE TABLE IF NOT EXISTS remember_tokens (
     FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_remember_tokens_user ON remember_tokens(user_id);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id TEXT PRIMARY KEY,
+    fails INTEGER NOT NULL,
+    last_at INTEGER NOT NULL
+);
 SQL;
         $this->pdo->exec($sql);
         $this->setMeta('schema_version', '5');

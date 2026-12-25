@@ -1,26 +1,120 @@
 {
   "id": "generic-api",
   "name": "Generic API",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "Developer",
   "author": "Borderlane-HA",
-  "description": "Connect a JSON HTTP endpoint without writing a dedicated PenguLab package.",
+  "description": "Show selected values of any JSON HTTP endpoint without writing a dedicated PenguLab package.",
   "icon": "api",
   "connector": "connector.php",
-  "permissions": ["network.http", "secrets.read"],
+  "permissions": [
+    "network.http",
+    "secrets.read"
+  ],
   "integration": {
     "type": "generic-api",
     "name": "Generic JSON API",
     "description": "HTTP JSON endpoint",
     "fields": [
-      {"key": "base_url", "label": "Endpoint URL", "type": "url", "placeholder": "https://service.local/api/status", "required": true},
-      {"key": "bearer_token", "label": "Bearer token", "type": "password", "secret": true},
-      {"key": "username", "label": "Basic auth username", "type": "text"},
-      {"key": "password", "label": "Basic auth password", "type": "password", "secret": true},
-      {"key": "verify_tls", "label": "Verify TLS certificate", "type": "boolean", "default": false}
+      {
+        "key": "base_url",
+        "label": "Endpoint URL",
+        "type": "url",
+        "placeholder": "https://service.local/api/status",
+        "required": true
+      },
+      {
+        "key": "bearer_token",
+        "label": "Bearer token",
+        "type": "password",
+        "secret": true
+      },
+      {
+        "key": "username",
+        "label": "Basic auth username",
+        "type": "text"
+      },
+      {
+        "key": "password",
+        "label": "Basic auth password",
+        "type": "password",
+        "secret": true
+      },
+      {
+        "key": "verify_tls",
+        "label": "Verify TLS certificate",
+        "type": "boolean",
+        "default": false
+      }
+    ],
+    "json_mapping": true,
+    "widget_options": [
+      {
+        "key": "refresh_interval",
+        "label": "Live-Aktualisierung",
+        "type": "select",
+        "default": "30",
+        "options": [
+          {
+            "value": "10",
+            "label": "alle 10 Sekunden"
+          },
+          {
+            "value": "30",
+            "label": "alle 30 Sekunden"
+          },
+          {
+            "value": "60",
+            "label": "alle 60 Sekunden"
+          },
+          {
+            "value": "300",
+            "label": "alle 5 Minuten"
+          }
+        ]
+      }
+    ],
+    "templates": [
+      {
+        "id": "sitewatcher",
+        "name": "SiteWatcher",
+        "info": "Öffentliche Statusseite von SiteWatcher: Verfügbarkeit und Anzahl der Messungen im gewählten Zeitraum.",
+        "base_url": "https://monitoring.example.org/demo/data?days=1",
+        "link": "https://monitoring.example.org/demo",
+        "verify_tls": true,
+        "refresh_interval": "300",
+        "fields": [
+          {
+            "label": "Verfügbar (1 Tag)",
+            "path": "totals.success_percent",
+            "unit": "%",
+            "decimals": 2,
+            "format": "auto",
+            "requires": "totals.sample_count"
+          },
+          {
+            "label": "Messungen",
+            "path": "totals.sample_count",
+            "unit": "",
+            "decimals": 0,
+            "format": "auto",
+            "requires": "totals.sample_count"
+          }
+        ]
+      }
     ]
   },
   "widgets": [
-    {"type": "integration-summary", "integrationType": "generic-api", "name": "JSON API Summary", "description": "Show scalar values returned by an HTTP JSON endpoint.", "icon": "api", "defaultSize": [4, 2]}
+    {
+      "type": "integration-summary",
+      "integrationType": "generic-api",
+      "name": "JSON API Summary",
+      "description": "Show mapped values returned by an HTTP JSON endpoint.",
+      "icon": "api",
+      "defaultSize": [
+        4,
+        2
+      ]
+    }
   ]
 }

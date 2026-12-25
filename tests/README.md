@@ -8,6 +8,11 @@ node tests/bridge.test.cjs
 php tests/lint.php
 php tests/connectors.test.php
 php tests/storage.test.php
+php tests/zabbix.test.php
+php tests/json-fields.test.php
+php tests/snapshot.test.php
+php tests/penguops.test.php
+node tests/router.test.cjs
 ```
 
 The PHP connector tests substitute an HTTP transport fixture. The storage tests
@@ -21,6 +26,8 @@ The browser suite uses Playwright with a local static server and API fixtures:
 npm install --no-save playwright
 npx playwright install chromium
 node tests/frontend.test.cjs
+node tests/dashboard.frontend.test.cjs
+node tests/penguops.frontend.test.cjs
 ```
 
 Optionally set `CHROMIUM_EXECUTABLE` to an existing Chromium binary. Tests cover
