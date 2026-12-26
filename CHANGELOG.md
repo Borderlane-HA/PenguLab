@@ -1,3 +1,7 @@
+# 2.13.0 · 2026-12-26
+
+PenguOps neu gebaut: Fragen an die KI mit Live-Abfragen in Home Assistant, OPNsense, Proxmox, PBS, Zabbix, Pi-hole, AdGuard Home, Docker und Portainer, Einstellungen und eigene KI-Hinweise je Dienst, Verlauf, Ausblick und Meldungen aufs Handy. Details: [Release Notes](RELEASE_NOTES_2.13.0.md).
+
 # 2.12.0 · 2026-12-25
 
 Sicherheitsupdate: Das Datenverzeichnis war im Docker-Image ohne Anmeldung abrufbar. Dazu einstellbare Schriftgröße, korrekte Live-Werte und Offline-Anzeige, neue Zabbix-Auswertung, JSON-Widget mit Feldauswahl und SiteWatcher-Vorlage sowie Deutsch/Englisch. Details: [Release Notes](RELEASE_NOTES_2.12.0.md).

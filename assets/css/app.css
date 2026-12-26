@@ -757,8 +757,13 @@ body{background:var(--shell-highlight),var(--bg)}
 .widget.text-large .app-widget-name,.widget.text-large .ha-entity-name{display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal!important;overflow:hidden;text-overflow:clip;line-height:1.15}
 .widget.text-large.app-widget-xs .widget-body{padding:5px 6px}
 .widget-type-app-group.text-large .widget-body{padding:5px 6px}
-.ops-tile{height:100%;display:flex;flex-direction:column;justify-content:center;gap:4px;font-size:calc(11px*var(--fs));color:var(--muted);line-height:1.35}
-.ops-tile strong{font-size:calc(24px*var(--fs));line-height:1.1;color:var(--text);letter-spacing:-.03em}.ops-tile strong span{font-size:.55em;color:var(--soft)}
+.ops-tile{height:100%;display:flex;flex-direction:column;justify-content:safe center;gap:7px;font-size:calc(12px*var(--fs));color:var(--muted);line-height:1.4;overflow:hidden}
+.ops-tile strong{display:flex;align-items:center;gap:9px;font-size:calc(15px*var(--fs));line-height:1.25;color:var(--text);letter-spacing:-.015em}
+.ops-tile strong i,.ops-tile li::before{content:"";width:10px;height:10px;flex:none;border-radius:50%;background:var(--soft)}.ops-tile.healthy strong i{background:var(--success)}.ops-tile.warning strong i,.ops-tile li::before{background:var(--warning)}.ops-tile.critical strong i,.ops-tile li.critical::before{background:var(--danger)}
+.widget-type-penguops-health .widget-body{container:opstile/size}.ops-tile strong span{min-width:0;overflow-wrap:anywhere;hyphens:auto}
+@container opstile (max-width:175px){.ops-tile strong{font-size:calc(13px*var(--fs))}}
+@container opstile (max-height:6.2em){.ops-tile ul{display:none!important}}@container opstile (max-height:9em){.ops-tile li:nth-child(n+2){display:none}}@container opstile (max-height:11em){.ops-tile li:nth-child(n+3){display:none}}
+.ops-tile ul{list-style:none;margin:0;padding:0;display:grid;gap:4px;overflow:hidden}.ops-tile li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ops-tile li::before{display:inline-block;width:6px;height:6px;margin:0 7px 1px 2px}.ops-tile li b{color:var(--text);font-weight:650}
 .widget.text-large .rss-item{grid-template-columns:minmax(0,1fr);gap:3px}
 
 /* ==== 2.12: one look for services that do not answer ==== */
@@ -825,3 +830,6 @@ a.zabbix-problem:hover{background:var(--surface-2)}
   .dashboard-grid .widget.mobile-size-auto:is(.widget-type-clock,.widget-type-homeassistant-entities,.widget-type-note,.widget-type-penguops-health){min-height:0!important}
   .dashboard-grid .widget:is(.widget-type-app,.widget-type-app-group){display:grid;align-content:center}
 }
+
+/* The hidden sidebar must not cast its shadow into the page. */
+@media(max-width:760px){.sidebar:not(.open){box-shadow:none}}

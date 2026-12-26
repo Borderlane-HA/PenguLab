@@ -32,7 +32,7 @@ if ($method !== 'GET') {
     }
 }
 
-if (!in_array($route,['addon/penguops/preview','addon/penguops/analyze'],true) && session_status()===PHP_SESSION_ACTIVE) session_write_close();
+if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
 
 try {
     switch ($route) {
@@ -1260,6 +1260,7 @@ function widget_data(Database $db, $addons, $integrations, string $id, bool $cac
         case 'penguops-health':
             if (!$addons->enabled('penguops')) throw new RuntimeException('PenguOps ist nicht installiert.');
             global $ctx;
+            \PenguLab\OpsStore::ensure($db->pdo());
             return ['kind'=>'penguops'] + \PenguLab\OpsStore::report($ctx);
         case 'ipmanager-summary':
             if (!$addons->enabled('ipmanager')) throw new RuntimeException('IP Manager is not installed.');

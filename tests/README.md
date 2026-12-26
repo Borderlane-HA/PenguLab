@@ -13,7 +13,13 @@ php tests/json-fields.test.php
 php tests/snapshot.test.php
 php tests/penguops.test.php
 node tests/router.test.cjs
+node tests/penguops.live.test.cjs
 ```
+
+`penguops.live.test.cjs` and `penguops.frontend.test.cjs` start a small homelab
+(`tests/fixtures/homelab.cjs`) on 127.0.0.1: Home Assistant with WebSocket,
+OPNsense, Proxmox VE and Backup Server, Docker, Portainer, Zabbix, Pi-hole,
+AdGuard Home and stand-ins for the AI providers.
 
 The PHP connector tests substitute an HTTP transport fixture. The storage tests
 use a fresh temporary SQLite database; they never use the application's data

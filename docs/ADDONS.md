@@ -123,3 +123,52 @@ The bundled `pbs` package reads the PBS management REST API and summarizes recen
 - If a connector throws, the widget keeps the last values and is marked offline. Throw for problems that affect the whole service instead of returning empty values.
 - The interface is written in German. Add translations of your texts to `lang/en.json`; English source texts can be translated in `lang/de.json`. `{0}`, `{1}` … stand for variable parts.
 - Templates and field mapping of the Generic API package: [JSON_API.md](JSON_API.md).
+
+## Working with PenguOps (2.13+)
+
+An integration package can tell PenguOps how to watch its service and what the
+AI may ask it. Put an `ops.php` next to the connector and return an array. Every
+key is optional; without the file PenguOps still checks reachability, limits for
+`*_percent` values and mapped JSON fields.
+
+```php
+<?php
+use PenguLab\OpsClient;
+use PenguLab\OpsTools;
+
+return [
+    // Default notes for the AI. The user can edit them per integration.
+    'prompt' => 'A queue above 100 is unusual. Name the affected host.',
+    'questions' => ['Why is the queue so long?'],
+    // Decide which services a question concerns; the most typical words first.
+    'keywords' => ['queue', 'mail', 'delivery'],
+    // Connector options PenguOps needs in addition to those of the widget.
+    'options' => ['show_queue' => true],
+    // Authentication for the requests below: 'headers' and/or 'basic'.
+    'client' => fn(array $integration): array => ['headers' => ['X-Api-Key' => $integration['_secrets']['api_key'] ?? '']],
+    // Further data for metrics and findings. $rules are the user's settings.
+    'collect' => fn(OpsClient $api, array $summary, array $rules): array => ['queue' => $api->json('/api/queue')['length']],
+    // Recorded numbers. 'main' shows them on the overview, 'forecast' predicts
+    // when a percentage reaches 100, 'watch' => false switches off the check for
+    // unusually high values. Counters become rates per second times 'factor'.
+    'metrics' => fn(array $s): array => ['queue' => ['label' => 'Queue', 'value' => $s['queue'], 'unit' => '', 'main' => true]],
+    // One entry per check: a finding or null. Severity: critical, warning, info.
+    'findings' => fn(array $s, array $rules): array => [$s['queue'] > 100 ? ['key' => 'queue', 'severity' => 'warning', 'message' => 'Queue is long'] : null],
+    // Queries that run before the AI is asked: [[tool, arguments], …]
+    'prefetch' => fn(string $question): array => [['queue', []]],
+    // Read-only queries for the AI. 'logs' => true requires a separate release.
+    'tools' => ['queue' => [
+        'label' => 'Queue',
+        'description' => 'Messages in the queue with age and host.',
+        'params' => ['host' => ['type' => 'string', 'description' => 'Optional: host name']],
+        'required' => [],
+        'run' => fn(OpsClient $api, array $args, array $env): array => ['Messages' => $api->json('/api/queue')['messages']],
+    ]],
+];
+```
+
+`OpsClient` offers `json()`, `post()`, `optional()` (null instead of an
+exception), `raw()` and `summary()` (the connector's result). `OpsTools` has
+helpers for local times (`when`, `time`) and long series (`series`). Tools must
+never change anything. PenguOps removes credentials from every result and limits
+its length, but only return what helps to answer a question.

@@ -313,7 +313,7 @@
     if (widget.type === 'clock') return 'Zeit';
     if (widget.type === 'note') return 'Notiz';
     if (widget.type === 'rss') return 'News';
-    if (widget.type === 'penguops-health') return 'Homelab Health';
+    if (widget.type === 'penguops-health') return 'PenguOps';
     if (widget.type === 'ipmanager-summary') return 'IP Manager';
     if (widget.type === 'integration-summary') {
       const i = (state.boot.integrations || []).find(x => x.id === widget.config?.integration_id); return i?.name || 'Service';
@@ -540,7 +540,8 @@
       return;
     }
     if (data.kind === 'penguops') {
-      body.innerHTML=`<a href="?addon=penguops" class="ops-tile" title="${data.assessed}/${data.total} Dienste bewertet"><strong>${data.score??'—'} <span>/ 100</span></strong><div>${data.critical} kritisch · ${data.warning} Warnungen · ${data.unknown} unbekannt</div></a>`;
+const level = data.level || 'unknown', open = (data.services || []).flatMap(s => s.issues.filter(i => i.severity !== 'info').map(i => ({name:s.name, ...i}))).sort((a,b) => (a.severity === 'critical' ? 0 : 1) - (b.severity === 'critical' ? 0 : 1));
+      body.innerHTML=`<a href="?addon=penguops" class="ops-tile ${attr(level)}" title="PenguOps öffnen"><strong><i aria-hidden="true"></i><span>${esc(data.headline)}</span></strong>${open.length ? `<ul>${open.slice(0,4).map(i=>`<li class="${attr(i.severity)}"><b data-no-i18n>${esc(i.name)}</b> <span>${esc(i.message)}</span></li>`).join('')}</ul>` : `<div>${data.assessed} von ${data.total} Diensten bewertet</div>`}</a>`;
       return;
     }
     if (data.kind === 'ipmanager') {
@@ -1099,7 +1100,7 @@
       {key:'clock',name:'Uhr',desc:'Uhrzeit und Datum.',icon:'C'},
       {key:'note',name:'Notiz',desc:'Kurze Notiz direkt auf dem Dashboard.',icon:'N'},
       installedTypes.has('rss') ? {key:'rss',name:'RSS / Atom',desc:'News und Feeds anzeigen.',icon:'R'} : null,
-      installedTypes.has('penguops-health') ? {key:'penguops-health',name:'Homelab Health',desc:'PenguOps: Score und Befunde.',icon:'♥'} : null,
+      installedTypes.has('penguops-health') ? {key:'penguops-health',name:'PenguOps',desc:'Zustand des Homelabs und offene Befunde.',icon:'♥'} : null,
       installedTypes.has('ipmanager-summary') ? {key:'ipmanager-summary',name:'IP Manager',desc:'Netze und dokumentierte Geräte.',icon:'IP'} : null,
       ...integrations.filter(i=>i.enabled).map(i=>({key:'integration:'+i.id,name:i.name,desc:['homeassistant','iobroker','nodered'].includes(i.type)?'Sensoren, Schalter, Lichter und Cover auswählen.':`${i.type} Status`,icon:initials(i.name)})),
     ].filter(Boolean);

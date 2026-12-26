@@ -161,7 +161,7 @@ final class IntegrationManager
      *
      * @return array{data:array,fetched_at:int,fresh:bool}
      */
-    public function snapshot(string $id): array
+    public function snapshot(string $id, int $maxAge = 30): array
     {
         $lockDir = (getenv('PENGULAB_DATA_DIR') ?: dirname(__DIR__) . '/data') . '/locks';
         if (!is_dir($lockDir)) @mkdir($lockDir, 0770, true);
@@ -171,7 +171,7 @@ final class IntegrationManager
             if (!flock($lock, LOCK_EX)) throw new RuntimeException('Cannot lock integration snapshot.');
             $integration = $this->row($id);
             if (!$integration || !$integration['enabled'] || !$this->manifestForType((string)$integration['type'])) throw new RuntimeException('Integration unavailable.');
-            $ttl = max(3, min(30, $this->refreshSeconds($integration) - 2));
+            $ttl = max(3, min($maxAge, 30, $this->refreshSeconds($integration) - 2));
 
             $q = $this->db->pdo()->prepare('SELECT summary_json,fetched_at FROM integration_widget_cache WHERE integration_id=?');
             $q->execute([$id]);
@@ -234,9 +234,24 @@ final class IntegrationManager
         return $connector(['base_url' => $url, 'username' => trim((string)($input['username'] ?? '')), 'verify_tls' => (bool)($input['verify_tls'] ?? false), '_secrets' => $secrets, 'config' => []], $this->http, 'preview');
     }
 
-    private function executeUncached(string $id, string $mode = 'summary'): array
+    /**
+     * Summary with display options switched on that the dashboard may have hidden.
+     * Without additional options it shares the dashboard's snapshot.
+     */
+    public function collect(string $id, array $options = [], int $maxAge = 30, ?int &$fetchedAt = null): array
+    {
+        if ($options) { $fetchedAt = time(); return $this->executeUncached($id, 'summary', $options); }
+        $snapshot = $this->snapshot($id, $maxAge);
+        $fetchedAt = $snapshot['fetched_at'];
+        return $snapshot['data'];
+    }
+
+    public function http(): HttpClient { return $this->http; }
+
+    private function executeUncached(string $id, string $mode = 'summary', array $options = []): array
     {
         $integration = $this->full($id);
+        if ($integration && $options) $integration['config'] = $options + $integration['config'];
         if (!$integration) throw new RuntimeException('Integration not found.');
         if (empty($integration['enabled'])) throw new RuntimeException('Integration is disabled.');
         $manifest = $this->manifestForType((string)$integration['type']);

@@ -32,7 +32,7 @@
   if (!exact.size && !patterns.length) return;
 
   // Names, addresses and content that belong to the user stay as they are.
-  const SKIP = 'script,style,textarea,code,pre,[data-no-i18n],.app-widget-name,.app-widget-meta,.app-group-name,.service-name,.widget-title,.ha-entity-name,.rss-list,.note-widget,.zabbix-problem-text,.app-library-copy,.app-card-name,.app-card-category,.integration-name,.integration-url,.user-row strong,.command-copy,.ops-analysis,.ipm-network-name,.json-paths';
+  const SKIP = 'script,style,textarea,code,pre,[data-no-i18n],.app-widget-name,.app-widget-meta,.app-group-name,.service-name,.widget-title,.ha-entity-name,.rss-list,.note-widget,.zabbix-problem-text,.app-library-copy,.app-card-name,.app-card-category,.integration-name,.integration-url,.user-row strong,.command-copy,.ipm-network-name,.json-paths';
   const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
   const text = node => {
     if (node.parentElement?.closest(SKIP)) return;

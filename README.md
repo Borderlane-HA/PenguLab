@@ -187,15 +187,15 @@ Please change the password after your first login.
 
 See [LICENSE](LICENSE).
 
+## 2.13.0: PenguOps beantwortet Fragen
+
+„Warum ist das Netzwerk so langsam?“ oder „Warum wurde die Automation ausgeführt?“: PenguOps sieht live in den Diensten nach und antwortet mit Belegen. Dazu Abfrageintervall, KI-Freigabe und eigene Hinweise je Dienst, Verlauf, Ausblick und Meldungen aufs Handy. Siehe [Release Notes](RELEASE_NOTES_2.13.0.md).
+
+PenguOps ist optional und wird im PenguHub installiert. Docker startet Sammler und KI-Dienst automatisch. Ohne Docker laufen dafür dauerhaft `php bin/penguops-worker.php` und `php bin/penguops-worker.php --ai`.
+
 ## 2.12.0: Sicherheit, Schriftgröße und stimmige Live-Werte
 
 Sicherheitsupdate für alle Docker-Installationen. Dazu einstellbare Schriftgröße, verlässliche Live- und Offline-Anzeige, neue Zabbix-Auswertung und ein JSON-Widget mit Feldauswahl. Siehe [Release Notes](RELEASE_NOTES_2.12.0.md).
-
-## 2.11.0: PenguOps Health Center
-
-PenguOps ist ein optionales PenguHub-Add-on für eine regelbasierte Teilbewertung des Homelabs. Es verwendet vorhandene Proxmox-, Docker-, Portainer-, Home-Assistant-, PBS- und weitere Integrationen, führt einen Befundverlauf und kann den freigegebenen Snapshot über Ollama, OpenAI, Claude, Gemini, IONOS AI Model Hub oder xAI erklären lassen.
-
-Das Add-on wird nach dem Update im PenguHub installiert. Docker startet Collector und AI-Worker automatisch. Hinweise für manuelle Installationen, Bewertungsgrenzen und Datenschutz stehen in den [Release Notes](RELEASE_NOTES_2.11.0.md).
 
 ## 2.10.0: Editor und Smart Home
 

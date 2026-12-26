@@ -49,7 +49,9 @@ $settings = [
     'theme' => $ctx['db']->setting('theme', 'system'),
     'language' => $ctx['db']->setting('language', 'de'),
 ];
-$active = $addonEntry ? $addonId : 'dashboard';
+// An enabled package without its files would silently show the dashboard instead.
+$addonMissing = $addonId !== '' && !$addonEntry && $addons->enabled($addonId);
+$active = $addonEntry || $addonMissing ? $addonId : 'dashboard';
 $version = (string)($ctx['version'] ?? 'dev');
 $assetVersion = rawurlencode($version);
 ?><!doctype html>
@@ -68,7 +70,7 @@ $assetVersion = rawurlencode($version);
 <div class="shell">
   <?php \PenguLab\renderSidebar($addons, $active, $auth, $version); ?>
   <div class="workspace">
-    <?php if ($addonEntry): ?>
+    <?php if ($addonEntry || $addonMissing): ?>
       <header class="topbar addon-topbar">
         <button class="sidebar-open-btn" data-sidebar-open type="button" aria-label="Seitenleiste öffnen"><?= \PenguLab\icon('menu') ?></button>
         <a class="mobile-brand" href="./#dashboard"><img src="assets/img/pengulab-logo.png?v=<?= htmlspecialchars($assetVersion) ?>" alt="">PenguLab</a>
@@ -79,7 +81,9 @@ $assetVersion = rawurlencode($version);
         <button class="topbar-search" type="button" onclick="location.href='./?search=1#dashboard'"><?= \PenguLab\icon('search') ?><span>Suche</span><kbd>Ctrl K</kbd></button>
       </header>
       <main class="main addon-main">
-        <?php $penguLab = $ctx; require $addonEntry; ?>
+        <?php if ($addonMissing): ?>
+        <div class="addon-wrap"><div class="addon-header"><div><div class="eyebrow">PenguHub</div><h1>Dieses Add-on ist unvollständig</h1><p>Es ist aktiviert, aber Dateien davon fehlen auf dem Server: <code>addons/<?= htmlspecialchars($addonId) ?></code></p><p>Das passiert, wenn beim Aktualisieren nicht alle Dateien kopiert wurden. Spiele das vollständige Paket dieser Version ein und starte den Container neu. Deine Daten bleiben erhalten.</p></div></div></div>
+        <?php else: $penguLab = $ctx; require $addonEntry; endif; ?>
       </main>
     <?php else: ?>
       <header class="topbar">
