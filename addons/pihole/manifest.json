@@ -119,6 +119,13 @@
           }
         ],
         "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
+      },
+      {
+        "key": "fill_space",
+        "label": "Freien Platz nutzen",
+        "type": "boolean",
+        "default": true,
+        "help": "Ist die Kachel höher als nötig, erscheinen darin die Kurven und die zuletzt blockierten Domains."
       }
     ]
   },

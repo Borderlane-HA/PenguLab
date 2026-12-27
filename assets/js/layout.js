@@ -95,5 +95,16 @@
     for(let i=0;i<12;i++){const next=pass(items),same=next.every(n=>{const o=items.find(x=>x.id===n.id);return o.x===n.x&&o.y===n.y;});items=next;if(same)break;}
     return Object.fromEntries(items.map(w=>[w.id,{id:w.id,x:w.x,y:w.y,w:w.w,h:w.h}]));
   }
-  root.PenguLayout={overlap,nearestSlot,reflow,targets,snap,tidy};
+  /** Moves several tiles as one block. Everything in its way finds the nearest free place. */
+  function moveMany(ids,dx,dy,base,cols){
+    const set=new Set(ids),block=[...set].map(id=>base[id]);
+    dx=Math.max(-Math.min(...block.map(w=>w.x)),Math.min(cols-Math.max(...block.map(w=>w.x+w.w)),Math.round(dx)));dy=Math.max(-Math.min(...block.map(w=>w.y)),Math.round(dy));
+    const result={},occupied=[],displaced=[];
+    for(const w of block){const p={...w,x:w.x+dx,y:w.y+dy};result[w.id]=p;occupied.push(p);}
+    for(const w of Object.values(base)){if(set.has(w.id))continue;if(block.some(b=>overlap(result[b.id],w)))displaced.push(w);else{result[w.id]={...w};occupied.push(w);}}
+    displaced.sort((a,b)=>a.y-b.y||a.x-b.x||String(a.id).localeCompare(String(b.id)));
+    for(const w of displaced){const slot=nearestSlot(w,occupied,cols);result[w.id]=slot;occupied.push(slot);}
+    return result;
+  }
+  root.PenguLayout={overlap,nearestSlot,reflow,targets,snap,tidy,moveMany};
 })(typeof window==='undefined'?globalThis:window);

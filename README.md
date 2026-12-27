@@ -13,12 +13,14 @@ It is built for people who want a fast overview, useful widgets and a setup that
 ## Why people like PenguLab
 
 - **Unified overview** – keep your most important apps, widgets and services in one place.
-- **Real-time monitoring** – view live values, status information and small charts at a glance.
+- **Problems first** – the header shows how many findings are open, and affected tiles get a coloured border.
+- **Real-time monitoring** – view live values and small charts at a glance; click a tile for its history, open findings and more values.
 - **Smart integrations** – connect tools like Pi-hole, AdGuard Home, OPNsense, NPMplus, Home Assistant, Proxmox VE, Proxmox Backup Server, Zabbix, Docker and Portainer through PenguHub.
 - **Useful controls** – pause DNS protection or control selected Home Assistant entities right from the dashboard.
-- **Free 8 px canvas layout** – move and resize widgets freely on desktop or iPad with the same 8 px magnetic snap horizontally and vertically; nearby tiles temporarily make room while dragging.
+- **Free layout that fills the window** – move and resize tiles freely with magnetic snap, alone or several at once; the arrangement stretches to the width of every screen.
+- **Tiles for every purpose** – single values, comparisons of several services, and calendar, weather and cameras from Home Assistant.
 - **App groups** – drag one app onto another to create a compact iPhone/iPad-style folder and keep busy dashboards tidy.
-- **Several pages** – split your dashboard into tabs, add headings, tidy up with one click and run any page full screen on a wall tablet.
+- **Several pages** – split your dashboard into tabs, start from a template, add headings, tidy up with one click and run any page full screen on a wall tablet.
 - **Themes** – 22 ready-made themes from calm to nerdy, plus your own colours and background picture with adjustable brightness and blur.
 - **App status** – a dot on every app shows whether it answers.
 - **Installable** – add PenguLab to the home screen of your phone (Android requires HTTPS).
@@ -195,7 +197,9 @@ See [LICENSE](LICENSE).
 
 Alle Änderungen stehen im [Changelog](CHANGELOG.md).
 
-**2.14.0** bringt mehrere Dashboard-Seiten, Themes mit eigenem Hintergrundbild, Status an den Apps, Info-Knöpfe in allen Formularen und PenguLab als App auf dem Handy.
+**2.15.0** zeigt Probleme zuerst, öffnet beim Klick auf eine Kachel Details mit Verlauf, füllt die ganze Fensterbreite und bringt Kacheln für Einzelwerte, Vergleiche, Kalender, Wetter und Kameras sowie Seitenvorlagen.
+
+**2.14.0** brachte mehrere Dashboard-Seiten, Themes mit eigenem Hintergrundbild, Status an den Apps, Info-Knöpfe in allen Formularen und PenguLab als App auf dem Handy.
 
 **2.13.0** hat PenguOps neu gebaut: „Warum ist das Netzwerk so langsam?“ oder „Warum wurde die Automation ausgeführt?“ beantwortet es mit Live-Abfragen in deinen Diensten. PenguOps ist optional und wird im PenguHub installiert.
 

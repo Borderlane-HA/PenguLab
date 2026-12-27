@@ -83,6 +83,39 @@
         4,
         2
       ]
+    },
+    {
+      "type": "calendar",
+      "integrationType": "homeassistant",
+      "name": "Calendar",
+      "description": "Upcoming events of one or more calendars.",
+      "icon": "home",
+      "defaultSize": [
+        4,
+        3
+      ]
+    },
+    {
+      "type": "weather",
+      "integrationType": "homeassistant",
+      "name": "Weather",
+      "description": "Current weather and forecast.",
+      "icon": "home",
+      "defaultSize": [
+        4,
+        2
+      ]
+    },
+    {
+      "type": "camera",
+      "integrationType": "homeassistant",
+      "name": "Camera",
+      "description": "Current picture of a camera.",
+      "icon": "home",
+      "defaultSize": [
+        4,
+        3
+      ]
     }
   ]
 }

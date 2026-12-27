@@ -16,8 +16,9 @@ for($i=0;$i<50&&!@fsockopen('127.0.0.1',$port);$i++)usleep(100000);
 $db=new PenguLab\Database($dir,$root);$addons=new PenguLab\AddonManager($db,$root.'/addons',$dir.'/addons');$addons->install('generic-api');
 $manager=new PenguLab\IntegrationManager($db,$addons,new PenguLab\Secrets($dir));
 $id=$manager->save(['type'=>'generic-api','name'=>'Counter','base_url'=>"http://127.0.0.1:$port/",'config'=>['refresh_interval'=>'5']])['id'];
-$widget=create_widget($db,$addons,['type'=>'integration-summary','config'=>['integration_id'=>$id],'w'=>24,'h'=>12]);
-$read=static fn(bool $cached=false):array=>widget_data($db,$addons,$manager,$widget['id'],$cached);
+$ctx=['db'=>$db,'addons'=>$addons,'integrations'=>$manager];
+$widget=create_widget($ctx,['type'=>'integration-summary','config'=>['integration_id'=>$id],'w'=>24,'h'=>12]);
+$read=static fn(bool $cached=false):array=>widget_data($ctx,$widget['id'],$cached);
 $value=static fn(array $d):int=>(int)$d['summary']['values']['counter'];
 $first=$read();check($value($first)===1,'first fetch');check($value($read())===1,'requests in quick succession share one fetch');
 // Up to 2.11 every read renewed the timestamp, so an open dashboard never saw a new value.
@@ -28,8 +29,8 @@ $stale=$read();check(($stale['stale']??false)===true&&$value($stale)>=1&&str_con
 $read();$read();check((int)file_get_contents($dir.'/www/fails')===1,'a failing service is not asked again by every request');
 unlink($dir.'/www/down');sleep(4);$back=$read();check(empty($back['stale'])&&$value($back)>$value($stale),'recovers by itself');
 $new=$manager->save(['type'=>'generic-api','name'=>'Never seen','base_url'=>"http://127.0.0.1:1/"])['id'];
-$w2=create_widget($db,$addons,['type'=>'integration-summary','config'=>['integration_id'=>$new],'w'=>24,'h'=>12]);
-$thrown=false;try{widget_data($db,$addons,$manager,$w2['id']);}catch(RuntimeException $e){$thrown=true;}check($thrown,'no invented data for a service that never answered');
+$w2=create_widget($ctx,['type'=>'integration-summary','config'=>['integration_id'=>$new],'w'=>24,'h'=>12]);
+$thrown=false;try{widget_data($ctx,$w2['id']);}catch(RuntimeException $e){$thrown=true;}check($thrown,'no invented data for a service that never answered');
 // An unread cursor used to turn the next write into "database is locked".
 $pdo=$db->pdo();$q=$pdo->prepare('SELECT * FROM settings');$q->execute();$q->fetch();
 (new PDO('sqlite:'.$dir.'/pengulab.sqlite'))->exec("INSERT OR REPLACE INTO settings VALUES('probe','1')");

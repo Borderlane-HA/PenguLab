@@ -36,11 +36,16 @@ node tests/frontend.test.cjs
 node tests/dashboard.frontend.test.cjs
 node tests/penguops.frontend.test.cjs
 node tests/pages.live.test.cjs
+node tests/tiles.live.test.cjs
 ```
 
 `pages.live.test.cjs` runs the real server with a temporary data folder and covers
 pages and their permissions, tidy and undo, info buttons, themes and background
 pictures, app status, the installable app and the full screen view.
+
+`tiles.live.test.cjs` covers the dashboard tiles against the small homelab: open
+findings, details, single values, comparison, calendar, weather and camera, the
+width of the layout, editing several tiles, templates and permissions.
 
 Optionally set `CHROMIUM_EXECUTABLE` to an existing Chromium binary. Tests cover
 150 widgets, body geometry across modes, 12 edit/save/cancel cycles with stable

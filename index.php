@@ -66,11 +66,13 @@ $assetVersion = rawurlencode($version);
 
   <link rel="stylesheet" href="assets/css/app.css?v=<?= htmlspecialchars($assetVersion) ?>">
   <link rel="stylesheet" href="assets/css/look.css?v=<?= htmlspecialchars($assetVersion) ?>">
+  <link rel="stylesheet" href="assets/css/tiles.css?v=<?= htmlspecialchars($assetVersion) ?>">
   <?= \PenguLab\i18nHead((string)$settings['language'], $assetVersion) ?>
 
   <?= \PenguLab\Themes::head($look, $assetVersion) ?>
 
   <script src="assets/js/ui.js?v=<?= htmlspecialchars($assetVersion) ?>" defer></script>
+  <script src="assets/js/charts.js?v=<?= htmlspecialchars($assetVersion) ?>" defer></script>
 </head>
 <body class="<?= $auth->preference('sidebar_collapsed', false) ? 'sidebar-collapsed' : '' ?>">
 <div class="shell">
@@ -101,7 +103,7 @@ $assetVersion = rawurlencode($version);
         <button class="mobile-menu" id="mobileMenu" type="button" aria-label="Navigation">☰</button>
         <button class="topbar-search" id="globalSearchButton" type="button"><?= \PenguLab\icon('search') ?><span>Apps, IPs, Integrationen suchen…</span><kbd>Ctrl K</kbd></button>
         <div class="topbar-spacer"></div>
-        <div class="health-pill" role="status"><span class="status-dot neutral"></span><span id="healthText">PenguLab bereit</span></div>
+        <button class="health-pill" type="button" aria-haspopup="dialog" aria-expanded="false" title="Offene Befunde"><span class="status-dot neutral"></span><span id="healthText" role="status">PenguLab bereit</span></button>
         <?= \PenguLab\themeButton() ?>
 
         <?= \PenguLab\fontButton() ?>
@@ -112,6 +114,7 @@ $assetVersion = rawurlencode($version);
       <main class="main" id="app"><div class="boot-loader"><span></span><p>PenguLab wird geladen…</p></div></main>
       <script src="assets/js/layout.js?v=<?= htmlspecialchars($assetVersion) ?>" defer></script>
       <script src="assets/js/appearance.js?v=<?= htmlspecialchars($assetVersion) ?>" defer></script>
+      <script src="assets/js/tiles.js?v=<?= htmlspecialchars($assetVersion) ?>" defer></script>
       <script src="assets/js/app.js?v=<?= htmlspecialchars($assetVersion) ?>" defer></script>
     <?php endif; ?>
   </div>

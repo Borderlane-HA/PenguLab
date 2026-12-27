@@ -604,9 +604,9 @@ body{background:var(--shell-highlight),var(--bg)}
 }
 .dashboard-grid.canvas-layout .widget{
   position:absolute;
-  left:calc(var(--cx) * 8px);
+  left:calc(var(--cx) * var(--ux,8px));
   top:calc(var(--cy) * 8px);
-  width:calc(var(--cw) * 8px);
+  width:calc(var(--cw) * var(--ux,8px));
   height:calc(var(--ch) * 8px);
   grid-column:auto;
   grid-row:auto;
@@ -620,7 +620,7 @@ body{background:var(--shell-highlight),var(--bg)}
   pointer-events:none;
   opacity:0;
   background-image:radial-gradient(circle,color-mix(in srgb,var(--primary) 24%,transparent) .75px,transparent .8px);
-  background-size:8px 8px;
+  background-size:var(--ux,8px) 8px;
   transition:opacity .15s ease;
 }
 .editing .canvas-layout::before{opacity:.20}

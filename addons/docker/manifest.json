@@ -111,6 +111,13 @@
             "label": "10"
           }
         ]
+      },
+      {
+        "key": "fill_space",
+        "label": "Freien Platz nutzen",
+        "type": "boolean",
+        "default": true,
+        "help": "Ist die Kachel höher als nötig, erscheinen darin Kurven der letzten 24 Stunden. Die Werte dafür sammelt PenguOps."
       }
     ]
   },

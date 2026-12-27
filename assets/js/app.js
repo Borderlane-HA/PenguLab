@@ -13,6 +13,11 @@
     layoutOriginal: null,
     layoutOriginalEngine: null,
     layoutDirty: false,
+    cols: null,
+    scale: {ux: 8, zoom: 1},
+    selected: new Set(),
+    selecting: false,
+    copies: new Set(),
     appSearch: '',
     appCategory: 'all',
     appView: localStorage.getItem('pengulab-app-view') || 'compact',
@@ -126,8 +131,6 @@
     }
     updateHealth();
   }
-  async function pollAppStatus() { if(document.hidden||!state.boot||!(state.boot.apps||[]).length)return;try{state.boot.appStatus=(await api('apps/status')).status;paintAppStatus();}catch(_){/* next time */} }
-  setInterval(pollAppStatus,60000);
 
   function groupApps(widget) {
     const ids = Array.isArray(widget?.config?.app_ids) ? widget.config.app_ids.map(String) : [];
@@ -156,6 +159,7 @@
       setViewFromHash();
       render();
       setupGlobalSearch();
+      tiles.poll(true);
       if (new URL(location.href).searchParams.get('kiosk') === '1') enterKiosk(false);
       if (new URL(location.href).searchParams.get('search') === '1') {
         const clean = location.pathname + location.hash;
@@ -193,6 +197,25 @@
   const isPhoneEditor = () => matchMedia('(max-width:760px)').matches;
   const GRID_COLS = 24, GRID_SCALE = 4, GRID_MIN_H = 4, GRID_MAX_H = 32;
   const CANVAS_SNAP = 8, CANVAS_MAX_UNITS = 512;
+  /**
+   * A page is a number of columns that together fill the window; heights stay as they are.
+   * Without a saved number the tiles themselves decide, so older layouts need no conversion.
+   */
+  const pageCols = () => { const edge = pageWidgets().reduce((m,w)=>Math.max(m,(Number(w.x)||0)+(Number(w.w)||0)),0), cols = state.cols ?? currentPage()?.cols; return Math.min(512,Math.max(edge, Number(cols)||120)); };
+  function applyScale() {
+    const grid=$('#dashboardGrid');if(!grid)return;
+    grid.style.zoom='';
+    if(!isCanvasLayout()||isPhoneEditor()){grid.style.removeProperty('--ux');state.scale={ux:CANVAS_SNAP,zoom:1};}
+    else{
+      const have=grid.clientWidth,kiosk=document.body.classList.contains('kiosk');if(!have)return;
+      let ux=have/pageCols(),zoom=1;
+      // Below about 80 % everything becomes smaller instead of only narrower. On a wall display it may also grow.
+      if(ux<6.6){zoom=Math.max(.4,ux/6.6);ux=6.6;}else if(ux>12&&kiosk){zoom=Math.min(1.7,ux/12);ux/=zoom;}
+      ux=Math.min(16,ux);grid.style.setProperty('--ux',`${ux.toFixed(3)}px`);if(zoom!==1)grid.style.zoom=zoom.toFixed(4);
+      state.scale={ux:Number(ux.toFixed(3)),zoom};
+    }
+    for(const w of pageWidgets()){const el=grid.querySelector(`[data-widget-id="${CSS.escape(w.id)}"]`);if(el)updateWidgetSizeClasses(el,w);}
+  }
   const isCanvasLayout = () => state.boot?.settings?.layout_engine === 'canvas8';
   const snapUnit = px => Math.max(0, Math.round(Number(px || 0) / CANVAS_SNAP));
   const mobileOrderOf = widget => Number.isFinite(Number(widget?.config?.mobile_order)) ? Number(widget.config.mobile_order) : ((Number(widget?.y)||0)*(isCanvasLayout()?1024:GRID_COLS) + (Number(widget?.x)||0));
@@ -200,14 +223,33 @@
   function layoutSnapshot() {
     const out = {};
     for (const w of pageWidgets()) out[w.id] = {x:w.x,y:w.y,w:w.w,h:w.h,config:cloneConfig(w.config)};
+    Object.defineProperty(out,'cols',{value:state.cols});
     return out;
+  }
+
+  /** Takes over the answer of the server without losing positions that are not saved yet. */
+  function takeWidgets(list) {
+    if(state.editMode&&state.layoutOriginal){
+      const local=new Map((state.boot.widgets||[]).map(w=>[w.id,w])),page=currentPage()?.id;
+      list=list.map(w=>{
+        if(w.dashboard_id!==page)return w;
+        const old=local.get(w.id);
+        if(!old||old.dashboard_id!==page){state.layoutOriginal[w.id]={x:w.x,y:w.y,w:w.w,h:w.h,config:cloneConfig(w.config)};return w;}
+        const config={...w.config};for(const key of ['font_scale','mobile_order','mobile_size']){if(old.config?.[key]===undefined)delete config[key];else config[key]=old.config[key];}
+        return {...w,x:old.x,y:old.y,w:old.w,h:old.h,config};
+      });
+    }
+    state.boot.widgets=list;for(const id of [...state.selected])if(!list.some(w=>w.id===id))state.selected.delete(id);
   }
 
   function beginLayoutEdit() {
     state.layoutOriginal = layoutSnapshot();
     state.layoutOriginalEngine = state.boot?.settings?.layout_engine || 'legacy24';
     state.layoutDirty = false; state.undo = [];
+    state.selected.clear(); state.selecting = false;
     if (!isPhoneEditor() && !isCanvasLayout()) migrateRenderedLayoutToCanvas();
+    // While editing the number of columns stays, otherwise all tiles would jump when the last one becomes narrower.
+    else state.cols = pageCols();
     state.editMode = true;
     renderDashboard();
   }
@@ -224,10 +266,14 @@
       widget.h=Math.max(canvasMinH(widget),snapUnit(r.height));
     }
     state.boot.settings={...(state.boot.settings||{}),layout_engine:'canvas8'};
+    state.cols=Math.max(60,Math.floor(gridRect.width/CANVAS_SNAP));
     state.layoutDirty=true;
   }
 
   function discardLayoutEdit({renderAfter=true} = {}) {
+    // Copies made in this session belong to what is being cancelled.
+    const copies=[...state.copies].filter(id=>(state.boot.widgets||[]).some(w=>w.id===id));state.copies.clear();
+    if(copies.length){state.boot.widgets=state.boot.widgets.filter(w=>!copies.includes(w.id));(async()=>{for(const id of copies)await api('widgets/delete',{body:{id}});})().catch(e=>toast(e.message,'error'));}
     if (state.layoutOriginal) {
       for (const widget of pageWidgets()) {
         const original = state.layoutOriginal[widget.id];
@@ -239,6 +285,7 @@
     state.layoutOriginalEngine = null;
     state.layoutDirty = false;
     state.editMode = false;
+    state.cols = null; state.selected.clear(); state.selecting = false;
     if (renderAfter) renderDashboard();
   }
 
@@ -247,10 +294,10 @@
     if (!state.layoutDirty) { discardLayoutEdit(); return; }
     const button=$('#saveLayoutBtn');if(button){button.disabled=true;button.textContent='Speichert…';}
     try {
-      const d=await api('widgets/layout',{body:{engine:isCanvasLayout()?'canvas8':'legacy24',widgets:pageWidgets().map(({id,x,y,w,h,config})=>({id,x,y,w,h,config:cloneConfig(config)}))}});
+      const d=await api('widgets/layout',{body:{engine:isCanvasLayout()?'canvas8':'legacy24',...(isCanvasLayout()&&!isPhoneEditor()?{dashboard:pageParam(),cols:pageCols()}:{}),widgets:pageWidgets().map(({id,x,y,w,h,config})=>({id,x,y,w,h,config:cloneConfig(config)}))}});
       if(d.settings)state.boot.settings=d.settings;
-      state.boot.widgets=d.widgets;
-      state.layoutOriginal=null;state.layoutOriginalEngine=null;state.layoutDirty=false;state.editMode=false;
+      state.boot.widgets=d.widgets;if(d.dashboards)state.boot.dashboards=d.dashboards;
+      state.layoutOriginal=null;state.layoutOriginalEngine=null;state.layoutDirty=false;state.editMode=false;state.cols=null;state.selected.clear();state.selecting=false;state.copies.clear();
       renderDashboard();toast('Dashboard-Layout gespeichert.');
     } catch(e) {
       if(button){button.disabled=false;button.textContent='Speichern';}
@@ -269,12 +316,12 @@
     const title = state.boot.settings?.dashboard_title || 'My Homelab';
     const fullButton='<button class="btn icon-only" id="kioskBtn" title="Vollbild, zum Beispiel für ein Wandtablet" aria-label="Vollbild">⛶</button>';
     const dashboardActions=isAdmin()?(state.editMode
-      ? `${isPhoneEditor()?'':`<button class="btn" id="undoLayoutBtn" title="Strg + Z" ${state.undo.length?'':'disabled'}>Rückgängig</button><button class="btn" id="tidyLayoutBtn" title="Richtet Kanten, Größen und Abstände aneinander aus">Aufräumen</button>`}<button class="btn" id="cancelLayoutBtn">Abbrechen</button><button class="btn primary" id="saveLayoutBtn">Speichern</button>`
+      ? `${isPhoneEditor()?'':`<button class="btn" id="undoLayoutBtn" title="Strg + Z" ${state.undo.length?'':'disabled'}>Rückgängig</button><button class="btn" id="tidyLayoutBtn" title="Richtet Kanten, Größen und Abstände aneinander aus">Aufräumen</button>${matchMedia('(pointer:coarse)').matches?`<button class="btn" id="selectModeBtn" aria-pressed="${state.selecting}">Auswählen</button>`:''}`}<button class="btn" id="cancelLayoutBtn">Abbrechen</button><button class="btn primary" id="saveLayoutBtn">Speichern</button>`
       : `${fullButton}${pages().length>1?'':'<button class="btn" id="managePagesBtn">+ Seite</button>'}<button class="btn" id="editLayoutBtn">Layout bearbeiten</button><button class="btn primary" id="addWidgetBtn">+ Widget</button>`):fullButton;
     const many=pages().length>1,page=currentPage();
     const tabs=many?`<nav class="page-tabs" aria-label="Seiten">${pages().map(p=>`<a href="${attr(pageHash(p))}" class="${p.id===page?.id?'active':''}" ${p.id===page?.id?'aria-current="page"':''} data-page="${attr(p.id)}" data-no-i18n>${esc(p.name)}</a>`).join('')}${isAdmin()&&!state.editMode?`<button type="button" id="managePagesBtn">Seiten bearbeiten</button>`:''}</nav>`:'';
-    const editHint=state.editMode?(isPhoneEditor()?'<span class="edit-mode-pill">Bearbeitungsmodus</span> Kachel halten und vertikal verschieben · App auf App halten = Gruppe · Größe über ↕ ändern.':'<span class="edit-mode-pill">Bearbeitungsmodus</span> Frei verschieben und skalieren · Kanten & Größen magnetisch · Alt: ohne Magnet · Pfeiltasten: 8 px · App auf App halten = Gruppe.'):'';
-    appRoot.innerHTML = pageHead('Control Center', title, 'Apps, Services und Homelab-Status an einem Ort.', dashboardActions) + (tabs||state.editMode?`<div class="dashboard-toolbar">${tabs}${state.editMode?`<span class="edit-hint">${editHint}</span>`:''}</div>`:'') +
+    const editHint=state.editMode?(isPhoneEditor()?'<span class="edit-mode-pill">Bearbeitungsmodus</span> Kachel halten und vertikal verschieben · App auf App halten = Gruppe · Größe über ↕ ändern.':'<span class="edit-mode-pill">Bearbeitungsmodus</span> Ziehen verschiebt, die Ecke ändert die Größe · Umschalt + Klick wählt mehrere aus · Alt: ohne Magnet · App auf App halten = Gruppe.'):'';
+    appRoot.innerHTML = pageHead('Control Center', title, 'Apps, Services und Homelab-Status an einem Ort.', dashboardActions) + (tabs||state.editMode?`<div class="dashboard-toolbar">${tabs}${state.editMode?`<span class="edit-hint">${editHint}</span>${isPhoneEditor()?'':'<span class="cols-control" role="group" aria-label="Kachelbreite"><span>Kachelbreite</span><button type="button" class="widget-mini-btn" id="colsMore" title="Alle Kacheln schmaler, dafür Platz rechts">−</button><button type="button" class="widget-mini-btn" id="colsLess" title="Alle Kacheln breiter">+</button></span>'}`:''}</div>`:'') +
     `<div class="dashboard-grid ${isCanvasLayout()?'canvas-layout':''}" id="dashboardGrid" style="${isCanvasLayout()?`--canvas-height:${canvasHeightPx(widgets)}px`:''}">${widgets.length ? widgets.map(widgetShell).join('') : `<div class="empty-dashboard"><h3>Dein Dashboard ist bereit</h3><p>${isAdmin()?'Füge Apps, Statuskarten, RSS oder Add-on-Widgets hinzu.':'Für deinen Benutzer sind noch keine Dashboard-Widgets freigegeben.'}</p>${isAdmin()?'<button class="btn primary" id="emptyAddWidget">+ Erstes Widget</button>':''}</div>`}</div>`;
 
     $('#editLayoutBtn')?.addEventListener('click', beginLayoutEdit);
@@ -286,20 +333,24 @@
     // Changes to the layout are not saved yet: ask before leaving the page.
     $$('[data-page]',appRoot).forEach(a=>a.addEventListener('click',e=>{if(state.editMode&&state.layoutDirty&&!confirm(t('Die Änderungen am Layout sind noch nicht gespeichert. Trotzdem wechseln?')))e.preventDefault();}));
     $('.page-tabs a.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
-    fitKiosk();
+    applyScale();
+    $('#colsMore')?.addEventListener('click', ()=>changeCols(1));
+    $('#colsLess')?.addEventListener('click', ()=>changeCols(-1));
+    $('#selectModeBtn')?.addEventListener('click', e=>{state.selecting=!state.selecting;e.currentTarget.setAttribute('aria-pressed',String(state.selecting));if(!state.selecting)select([]);});
     $('#saveLayoutBtn')?.addEventListener('click', commitLayoutEdit);
     $('#addWidgetBtn')?.addEventListener('click', openWidgetPicker);
     $('#emptyAddWidget')?.addEventListener('click', ()=>isAdmin()&&openWidgetPicker());
     $$('.widget-remove', appRoot).forEach(btn => btn.addEventListener('click', async e => {
       e.stopPropagation(); if (!confirm(t('Widget vom Dashboard entfernen?'))) return;
-      try { const d = await api('widgets/delete', {body:{id:btn.dataset.id}}); state.boot.widgets = d.widgets; renderDashboard(); } catch(err){ toast(err.message,'error'); }
+      await removeWidgets([btn.dataset.id]);
     }));
     $$('.widget-settings', appRoot).forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation(); const widget=pageWidgets().find(w=>w.id===btn.dataset.id); if(widget) openWidgetSettings(widget);
     }));
     $$('.widget-move', appRoot).forEach(btn => btn.addEventListener('click', e => {
-      e.stopPropagation(); window.PenguMenu.open(btn, pages().filter(p => p.id !== currentPage()?.id).map(p => ({label: p.name, run: () => moveToPage(btn.dataset.id, p)})));
+      e.stopPropagation(); window.PenguMenu.open(btn, pages().filter(p => p.id !== currentPage()?.id).map(p => ({label: p.name, raw: true, run: () => moveToPage(btn.dataset.id, p)})));
     }));
+    $$('.widget-duplicate', appRoot).forEach(btn => btn.addEventListener('click', e => { e.stopPropagation(); duplicateWidgets([btn.dataset.id]); }));
     $$('.widget-font-btn', appRoot).forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation(); const widget=pageWidgets().find(w=>w.id===btn.dataset.id); if(widget) openWidgetFont(widget,btn);
     }));
@@ -310,24 +361,26 @@
       const body=$(`[data-widget-body="${CSS.escape(widget.id)}"]`,appRoot);
       const {font_scale:_f,mobile_order:_o,mobile_size:_m,...content}=widget.config||{};const key=JSON.stringify([widget.type,widget.title,content]);
       const old=retained.get(widget.id);
-      if(old?.key===key && widget.type!=='clock') body.replaceWith(old.body);
+      if(old?.key===key && !['clock','camera'].includes(widget.type)) body.replaceWith(old.body);
       else if(body) body.dataset.renderKey=key;
+      const tileEl=$(`.widget[data-widget-id="${CSS.escape(widget.id)}"]`,appRoot);if(tileEl)tiles.mountTile(widget,tileEl);
     }
+    if(state.editMode)showSelection();
     if (state.editMode) enableGridInteractions();
     observeWidgets();
     loadWidgetData();
   }
 
   function widgetShell(widget) {
-    const title = widget.title || widgetTitle(widget);
+    const title = widget.title || t(widgetTitle(widget));
     const typeClass = (widget.type==='automation-entities'?'widget-type-homeassistant-entities ':'') + `widget-type-${String(widget.type || 'unknown').replace(/[^a-z0-9_-]/gi,'-')}`;
-    const visualWidth = isCanvasLayout() ? (Number(widget.w)||0)*CANVAS_SNAP : (Number(widget.w)||0)*56;
+    const visualWidth = isCanvasLayout() ? (Number(widget.w)||0)*state.scale.ux : (Number(widget.w)||0)*56;
     const visualHeight = isCanvasLayout() ? (Number(widget.h)||0)*CANVAS_SNAP : (Number(widget.h)||0)*40;
     const sizeClass = widget.type === 'app' ? (visualWidth < 150 ? 'app-widget-xs' : visualWidth < 260 ? 'app-widget-sm' : 'app-widget-lg') : '';
     const groupSizeClass = widget.type === 'app-group' ? ((visualWidth < 135 || visualHeight < 110) ? 'app-group-sm' : (visualWidth > 220 && visualHeight > 150 ? 'app-group-lg' : 'app-group-md')) : '';
     const haCount = ['homeassistant-entities','automation-entities'].includes(widget.type) ? (Array.isArray(widget.config?.entity_ids) ? widget.config.entity_ids.length : 0) : 0;
     const haSizeClass = ['homeassistant-entities','automation-entities'].includes(widget.type) ? `${haCount===1?'ha-widget-single ':''}${visualWidth<150?'ha-widget-xs ':''}${haCount>=4||visualWidth<280?'ha-widget-dense':''}`.trim() : '';
-    const settingsButton = isAdmin() && ['app','app-group','homeassistant-entities','automation-entities','integration-summary','heading','note'].includes(widget.type) ? `<button class="widget-mini-btn widget-settings" data-id="${attr(widget.id)}" title="Einstellungen">⚙</button>` : '';
+    const settingsButton = isAdmin() && ['app','app-group','homeassistant-entities','automation-entities','integration-summary','heading','note','rss',...tiles.types].includes(widget.type) ? `<button class="widget-mini-btn widget-settings" data-id="${attr(widget.id)}" title="Einstellungen">⚙</button>` : '';
     const mobileSize = ['small','medium','large'].includes(String(widget.config?.mobile_size||'')) ? String(widget.config.mobile_size) : 'auto';
     const phoneSizeButton = isAdmin() ? `<button class="widget-mini-btn widget-mobile-size" data-id="${attr(widget.id)}" title="Größe auf Mobilgeräten">↕</button>` : '';
     const fontButton = isAdmin() ? `<button class="widget-mini-btn widget-font-btn" data-id="${attr(widget.id)}" title="Schriftgröße">Aa</button>` : '';
@@ -336,10 +389,10 @@
     // Older PenguLab versions stored the automatically generated integration name in widget.title.
     // Treat that value as a default title, not as a user-defined custom title.
     const hasCustomTitle = !!storedTitle && !(widget.type === 'integration-summary' && storedTitle === generatedTitle) && !(widget.type === 'clock' && storedTitle === generatedTitle);
-    const autoCompactHeadTypes = ['heading','homeassistant-entities','automation-entities','integration-summary','clock'];
-    const hideHead = autoCompactHeadTypes.includes(widget.type) && (!hasCustomTitle || widget.type === 'heading');
+    const autoCompactHeadTypes = ['value','camera','weather','heading','homeassistant-entities','automation-entities','integration-summary','clock'];
+    const hideHead = autoCompactHeadTypes.includes(widget.type) && (!hasCustomTitle || ['heading','value','camera'].includes(widget.type));
     const head = hideHead ? '' : `<div class="widget-head"><span class="widget-title">${esc(title)}</span></div>`;
-    const controls = isAdmin()?`<div class="widget-editor-controls"><span class="widget-drag-handle" title="Verschieben">⠿</span><div class="widget-menu">${settingsButton}${fontButton}${phoneSizeButton}${pages().length>1?`<button class="widget-mini-btn widget-move" data-id="${attr(widget.id)}" title="Auf andere Seite verschieben">⇢</button>`:''}<button class="widget-mini-btn widget-geometry" data-id="${attr(widget.id)}" title="Position und Größe">↔</button><button class="widget-mini-btn widget-remove" data-id="${attr(widget.id)}" title="Entfernen">×</button></div></div><span class="widget-resize" title="Größe ändern"></span>`:'';
+    const controls = isAdmin()?`<div class="widget-editor-controls"><span class="widget-drag-handle" title="Verschieben">⠿</span><div class="widget-menu">${settingsButton}${fontButton}${phoneSizeButton}${pages().length>1?`<button class="widget-mini-btn widget-move" data-id="${attr(widget.id)}" title="Auf andere Seite verschieben">⇢</button>`:''}${widget.type==='app-group'?'':`<button class="widget-mini-btn widget-duplicate" data-id="${attr(widget.id)}" title="Duplizieren">⧉</button>`}<button class="widget-mini-btn widget-geometry" data-id="${attr(widget.id)}" title="Position und Größe">↔</button><button class="widget-mini-btn widget-remove" data-id="${attr(widget.id)}" title="Entfernen">×</button></div></div><span class="widget-resize" title="Größe ändern"></span>`:'';
     return `<section class="widget ${typeClass} ${sizeClass} ${groupSizeClass} ${haSizeClass} mobile-size-${mobileSize} ${hideHead?'widget-no-head':''}" data-widget-id="${attr(widget.id)}" style="--x:${Number(widget.x)||0};--y:${Number(widget.y)||0};--w:${Number(widget.w)||3};--h:${Number(widget.h)||8};--cx:${Number(widget.x)||0};--cy:${Number(widget.y)||0};--cw:${Number(widget.w)||3};--ch:${Number(widget.h)||8};--mobile-order:${mobileOrderOf(widget)};--wfs:${widgetScale(widget)}">
       ${head}
       <div class="widget-body" data-widget-body="${attr(widget.id)}"><div class="widget-loading">Lädt…</div></div>${controls}
@@ -354,6 +407,7 @@
     if (widget.type === 'clock') return 'Zeit';
     if (widget.type === 'note') return 'Notiz';
     if (widget.type === 'heading') return 'Überschrift';
+    if (tiles.types.includes(widget.type)) return tiles.titleOf(widget);
     if (widget.type === 'rss') return 'News';
     if (widget.type === 'penguops-health') return 'PenguOps';
     if (widget.type === 'ipmanager-summary') return 'IP Manager';
@@ -371,11 +425,12 @@
     const seconds=Number(integration?.config?.refresh_interval)||Number(integration?.refresh_seconds)||30;
     return Math.max(5,Math.min(300,seconds))*1000;
   }
-  const REMOTE_WIDGETS=['integration-summary','homeassistant-entities','automation-entities','rss'];
+  const REMOTE_WIDGETS=['integration-summary','homeassistant-entities','automation-entities','rss','value','compare','calendar','weather'];
   const isRemote=widget=>REMOTE_WIDGETS.includes(widget.type);
   /** 0 = the widget has nothing to refresh. */
   function widgetRefreshMs(widget) {
-    if(widget.type==='rss')return 300000;
+    if(['rss','calendar','weather'].includes(widget.type))return 300000;
+    if(widget.type==='compare')return 30000;
     if(isRemote(widget))return integrationRefreshMs(widget);
     return ['ipmanager-summary','penguops-health'].includes(widget.type)?60000:0;
   }
@@ -401,7 +456,7 @@
     for(const widget of pageWidgets()){
       const body=$(`[data-widget-body="${CSS.escape(widget.id)}"]`);
       const remote=isRemote(widget),every=widgetRefreshMs(widget);
-      if(!body?.querySelector('.widget-loading')&&widget.type!=='clock'){
+      if(!body?.querySelector('.widget-loading')&&!['clock','camera'].includes(widget.type)){
         // Reuse the live DOM when entering/leaving the editor, with no request burst.
       }else if(remote){loadCachedWidget(widget).finally(()=>{if(generation===state.widgetGeneration)loadOneWidget(widget,true);});}
       else loadOneWidget(widget);
@@ -434,6 +489,7 @@
       if(widget.type==='app'){renderWidgetData(body,widget,{kind:'app',app:(state.boot.apps||[]).find(a=>String(a.id)===String(widget.config?.app_id))||null});return;}
       if(widget.type==='app-group'){renderWidgetData(body,widget,{kind:'app-group',apps:groupApps(widget),title:widget.title||'Apps'});return;}
       if(widget.type==='clock'){renderClock(body,widget.id);return;}
+      if(widget.type==='camera'){tiles.camera(body,widget);return;}
       if(widget.type==='heading'){body.innerHTML=`<div class="heading-widget" data-no-i18n><span>${esc(widget.title||'…')}</span></div>`;return;}
       if(widget.type==='note'){body.innerHTML=`<div class="note-widget">${esc(widget.config?.text||t('Noch keine Notiz.'))}</div>`;scheduleFit();return;}
       const result=await api('widgets/data',{params:{id:widget.id},signal:controller.signal});
@@ -472,26 +528,15 @@
   }
 
   function setWidgetHealth(widget,value){if(!isRemote(widget)||state.widgetHealth.get(widget.id)===value)return;state.widgetHealth.set(widget.id,value);updateHealth();}
-  function updateHealth() {
-    const label=$('#healthText');if(!label)return;
-    const remote=pageWidgets().filter(isRemote),offline=new Set(),known=remote.filter(w=>state.widgetHealth.has(w.id));
-    for(const w of known)if(state.widgetHealth.get(w.id)==='offline')offline.add(w.title||widgetTitle(w));
-    const pageApps=pageWidgets().flatMap(w=>w.type==='app'?[String(w.config?.app_id)]:w.type==='app-group'?(w.config?.app_ids||[]).map(String):[]),checked=pageApps.filter(id=>(appState(id)?.ok??null)!==null);
-    for(const id of checked)if(appState(id).ok===false)offline.add((state.boot.apps||[]).find(a=>String(a.id)===id)?.name||'App');
-    if(checked.length)known.push(...checked);
-    const names=[...offline],text=names.length?(names.length===1?`${names[0]} offline`:`${names.length} Dienste offline`):known.length?'Alle Dienste erreichbar':remote.length?'Prüfe Dienste…':'PenguLab bereit';
-    if(label.textContent!==text)label.textContent=text;
-    const pill=label.closest('.health-pill');if(!pill)return;
-    pill.title=names.join(', ');pill.querySelector('.status-dot').className=`status-dot ${names.length?'offline':remote.length&&!known.length?'neutral':''}`;
-  }
+  const updateHealth = () => tiles.paint();
 
   /* ---- Text size: never let a larger font cut off what fitted before ---- */
   const widgetScale=widget=>Math.max(.7,Math.min(2.5,Number(widget?.config?.font_scale)||1));
-  const FIT_TEXT='.metric-value,.metric-label,.app-widget-name,.app-group-name,.ha-entity-name,.ha-entity-state,.service-name,.service-state,.service-action,.clock-time,.clock-date,.pbs-task-name';
+  const FIT_TEXT='.metric-value,.metric-label,.app-widget-name,.app-group-name,.ha-entity-name,.ha-entity-state,.service-name,.service-state,.service-action,.clock-time,.clock-date,.pbs-task-name,.value-label,.value-number,.compare-name';
   const fitObserver='ResizeObserver' in window?new ResizeObserver(()=>scheduleFit()):null;
   let fitFrame=0;
   function observeWidgets(){if(!fitObserver)return;fitObserver.disconnect();$$('.widget',appRoot).forEach(el=>fitObserver.observe(el));}
-  function scheduleFit(){if(!fitFrame)fitFrame=requestAnimationFrame(()=>{fitFrame=0;if(!state.interactionActive)fitWidgets();});}
+  function scheduleFit(){if(!fitFrame)fitFrame=requestAnimationFrame(()=>{fitFrame=0;if(!state.interactionActive){fitWidgets();tiles.fill();}});}
   function fitCost(body){
     let cut=0;const top=body.getBoundingClientRect().top;
     for(const el of body.querySelectorAll(FIT_TEXT)){if(el.scrollWidth>el.clientWidth||el.scrollHeight>el.clientHeight+3)cut++;if(el.getBoundingClientRect().top<top-1)cut++;}
@@ -565,7 +610,7 @@
     paintWidget(body,widget,data);
     for(const [name,top] of scrolled){const el=name&&$$('*',body).find(x=>x.className===name);if(el)el.scrollTop=top;}
     if(isRemote(widget))markWidgetState(body,widget,data);
-    scheduleFit();
+    tiles.paint(widget);scheduleFit();
   }
 
   function paintWidget(body, widget, data) {
@@ -591,6 +636,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       body.innerHTML=`<a href="?addon=penguops" class="ops-tile ${attr(level)}" title="PenguOps öffnen"><strong><i aria-hidden="true"></i><span>${esc(data.headline)}</span></strong>${open.length ? `<ul>${open.slice(0,4).map(i=>`<li class="${attr(i.severity)}"><b data-no-i18n>${esc(i.name)}</b> <span>${esc(i.message)}</span></li>`).join('')}</ul>` : `<div>${data.assessed} von ${data.total} Diensten bewertet</div>`}</a>`;
       return;
     }
+    const special = tiles.render(widget, data);
+    if (special !== null) { body.innerHTML = special; const head=body.closest('.widget')?.querySelector('.widget-title');if(head&&!widget.title)head.textContent=t(widgetTitle(widget)); return; }
     if (data.kind === 'ipmanager') {
       body.innerHTML = `<div class="metric-grid"><div class="metric"><div class="metric-label">Netze</div><div class="metric-value">${fmt(data.networks)}</div></div><div class="metric"><div class="metric-label">Geräte</div><div class="metric-value">${fmt(data.devices)}</div></div></div>`;
       return;
@@ -653,7 +700,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       let action='';
       if(controls&&(domain==='switch'||domain==='light'))action=`<button class="ha-toggle ${e.state==='on'?'on':''}" data-ha-action="toggle" data-ha-entity="${attr(e.entity_id)}" title="${e.state==='on'?'Ausschalten':'Einschalten'}" aria-label="Schalten"><span></span></button>`;
       if(controls&&domain==='cover')action=`<div class="ha-cover-actions"><button data-ha-action="open" data-ha-entity="${attr(e.entity_id)}" title="Öffnen">↑</button><button data-ha-action="stop" data-ha-entity="${attr(e.entity_id)}" title="Stop">■</button><button data-ha-action="close" data-ha-entity="${attr(e.entity_id)}" title="Schließen">↓</button></div>`;
-      return `<div class="ha-entity ${unavailable?'unavailable':''} ha-domain-${attr(domain)}">${icons?`<div class="ha-entity-icon">${haIconSvg(e)}</div>`:''}<div class="ha-entity-copy"><div class="ha-entity-name" title="${attr(e.entity_id)}">${esc(e.name||e.entity_id)}</div><div class="ha-entity-state">${esc(haStateLabel(e))}</div>${percent?`<div class="ha-percent"><span style="width:${Math.max(0,Math.min(100,numeric))}%"></span></div>`:''}</div>${action}</div>`;
+      const opens=numeric===numeric&&e.state!==''||['switch','light'].includes(domain);
+      return `<div class="ha-entity ${unavailable?'unavailable':''} ha-domain-${attr(domain)}" ${opens?`data-entity-open="${attr(e.entity_id)}" data-name="${attr(e.name||e.entity_id)}" data-unit="${attr(e.unit||'')}" title="Verlauf anzeigen" ${state.editMode?'':'tabindex="0" role="button"'}`:''}>${icons?`<div class="ha-entity-icon">${haIconSvg(e)}</div>`:''}<div class="ha-entity-copy"><div class="ha-entity-name" title="${attr(e.entity_id)}">${esc(e.name||e.entity_id)}</div><div class="ha-entity-state">${esc(haStateLabel(e))}</div>${percent?`<div class="ha-percent"><span style="width:${Math.max(0,Math.min(100,numeric))}%"></span></div>`:''}</div>${action}</div>`;
     }).join('')}</div>`;
   }
 
@@ -705,7 +753,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       const updateCount=()=>{const n=checks.filter(c=>c.checked).length;count.textContent=`${n}/8 ausgewählt`;checks.forEach(c=>c.disabled=!c.checked&&n>=8)};
       checks.forEach(c=>c.onchange=updateCount);updateCount();
       search.oninput=()=>{const q=search.value.trim().toLowerCase();$$('[data-ha-search]',modal).forEach(row=>row.hidden=!!q&&!row.dataset.haSearch.includes(q))};
-      $('#saveHaWidget',modal).onclick=async()=>{const ids=checks.filter(c=>c.checked).map(c=>c.dataset.haPick).slice(0,8);if(!ids.length){toast('Wähle mindestens eine Entität.','error');return;}const config={...(existingWidget?.config||{}),integration_id:integrationId,entity_ids:ids,display:$('#haWidgetDisplay',modal).value,show_icons:$('#haShowIcons',modal).checked,show_controls:$('#haShowControls',modal).checked};const title=$('#haWidgetTitle',modal).value.trim();try{if(existingWidget){const d=await api('widgets/update',{body:{id:existingWidget.id,title,config}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('Home Assistant Widget gespeichert.');}else{closeModal();const w=(ids.length===1?1:(ids.length===2?2:(ids.length<=4?3:4)))*2,h=(ids.length<=2?1:(ids.length<=4?2:3))*GRID_SCALE;await createWidget({type:widgetType,title,config,w,h});}}catch(e){toast(e.message,'error')}};
+      $('#saveHaWidget',modal).onclick=async()=>{const ids=checks.filter(c=>c.checked).map(c=>c.dataset.haPick).slice(0,8);if(!ids.length){toast('Wähle mindestens eine Entität.','error');return;}const config={...(existingWidget?.config||{}),integration_id:integrationId,entity_ids:ids,display:$('#haWidgetDisplay',modal).value,show_icons:$('#haShowIcons',modal).checked,show_controls:$('#haShowControls',modal).checked};const title=$('#haWidgetTitle',modal).value.trim();try{if(existingWidget){const d=await api('widgets/update',{body:{id:existingWidget.id,title,config}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('Home Assistant Widget gespeichert.');}else{closeModal();const w=(ids.length===1?1:(ids.length===2?2:(ids.length<=4?3:4)))*2,h=(ids.length<=2?1:(ids.length<=4?2:3))*GRID_SCALE;await createWidget({type:widgetType,title,config,w,h});}}catch(e){toast(e.message,'error')}};
     });
   }
 
@@ -757,7 +805,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       const active = summary.protection !== false;
       const showStats=integrationOption(integration,'show_stats',true),showGraph=integrationOption(integration,'show_graph',true),showControls=integrationOption(integration,'show_controls',true),showClients=type==='pihole'&&integrationOption(integration,'show_clients',true),showRecent=integrationOption(integration,'show_recent_blocked',false);
       const h=historyBucket(`${integration.id}:dns`);const graph=showGraph?`<div class="mini-graph-grid"><div><div class="mini-graph-label"><span>Anfragen/min</span><strong>${h.a.length?fmt(h.a.at(-1)):''}</strong></div>${sparkline(h.a,'queries')}</div><div><div class="mini-graph-label"><span>Blockiert/min</span><strong>${h.b.length?fmt(h.b.at(-1)):''}</strong></div>${sparkline(h.b,'blocked')}</div></div>`:'';
-      const metricItems=[];if(showStats){metricItems.push(['Anfragen',fmt(summary.queries)]);metricItems.push(['Blockiert',`${fmt(summary.blocked_percent)}%`]);metricItems.push(['Status',active?'Aktiv':'Pausiert']);if(showClients)metricItems.push(['Clients',fmt(summary.clients)]);}
+      const metricItems=[];if(showStats){metricItems.push(['Anfragen',fmt(summary.queries)]);metricItems.push(['Blockiert',`${fmt(summary.blocked_percent)}%`]);if(showClients)metricItems.push(['Clients',fmt(summary.clients)]);}
       const metrics=showStats?`<div class="metric-grid dns-metrics dns-metrics-${metricItems.length}" style="--dns-columns:${Math.max(1,metricItems.length)}">${metricItems.map(([label,value])=>`<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(String(value))}</div></div>`).join('')}</div>`:'';
       const recentRows=Array.isArray(summary.recent_blocked)?summary.recent_blocked:[];
       const recent=showRecent?`<div class="recent-blocked"><div class="recent-blocked-head"><span>Letzte Blockierungen</span>${summary.recent_blocked_error?'<small>Query-Log nicht verfügbar</small>':''}</div>${recentRows.length?recentRows.map(row=>`<div class="recent-blocked-row"><span class="recent-blocked-domain" title="${attr(row.domain||'')}">${esc(row.domain||'')}</span><span class="recent-blocked-time">${esc(fmtTime(row.time))}</span></div>`).join(''):`<div class="recent-blocked-empty">${summary.recent_blocked_error?'Keine Daten verfügbar.':'Noch keine Blockierungen im geladenen Zeitraum.'}</div>`}</div>`:'';
@@ -891,6 +939,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     const grid = $('#dashboardGrid'); if (!grid) return;
     const widgets = pageWidgets();
     if (isPhoneEditor()) { enableMobileGridInteractions(grid, widgets); return; }
+    grid.addEventListener('pointerdown',ev=>startMarquee(ev,grid));
     $$('.widget-geometry',grid).forEach(b=>b.onclick=()=>openGeometryModal(widgets.find(w=>w.id===b.dataset.id)));
     $$('.widget', grid).forEach(el => {
       const id = el.dataset.widgetId; const widget = widgets.find(w => w.id === id); if (!widget) return;
@@ -898,6 +947,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       el.addEventListener('keydown',e=>{
         if(e.target!==el||state.interactionActive||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
         e.preventDefault();const p={...widget},step=e.shiftKey?4:1;
+        if(state.selected.size>1&&state.selected.has(widget.id)){pushUndo(layoutSnapshot());applyPositionMap(PenguLayout.moveMany([...state.selected],e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0,e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0,positionSnapshot(widgets),canvasCols()),widgets,grid);markLayoutDirty();return;}
         p.x=Math.max(0,Math.min(canvasCols(grid)-p.w,p.x+(e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0)));
         p.y=Math.max(0,p.y+(e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0));
         applyPositionMap(reflowPreview(widget.id,p,positionSnapshot(widgets),widgets,canvasCols(grid)),widgets,grid);markLayoutDirty();
@@ -907,6 +957,9 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       el.addEventListener('pointerdown', ev => {
         if (ev.button !== undefined && ev.button !== 0) return;
         if (ev.target.closest('.widget-mini-btn,.widget-resize,.widget-drag-handle,input,select,textarea,label')) return;
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey || state.selecting) { ev.preventDefault(); ev.stopPropagation(); select([id], !state.selected.has(id)); return; }
+        if (state.selected.size > 1 && state.selected.has(id)) { startGroupMove(ev, grid); return; }
+        if (state.selected.size) select([]);
         const button=ev.target.closest('button');if(button && !(widget.type==='app-group'&&button.classList.contains('app-group-widget')))return;
         const link=ev.target.closest('a'); if(link && !['app','app-group'].includes(widget.type)) return;
         startDrag(ev, el, widget, grid);
@@ -955,10 +1008,10 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up,{once:true});
   }
 
-  const SMALL_WIDGETS=['app','app-group','homeassistant-entities','automation-entities'];
+  const SMALL_WIDGETS=['app','app-group','homeassistant-entities','automation-entities','value'];
   function canvasMinW(widget){ return widget?.type==='heading'||SMALL_WIDGETS.includes(widget?.type) ? 11 : 20; }
   function canvasMinH(widget){ return widget?.type==='heading' ? 4 : SMALL_WIDGETS.includes(widget?.type) ? 9 : 11; }
-  function canvasCols(grid){ return Math.max(1,Math.floor(grid.getBoundingClientRect().width/CANVAS_SNAP)); }
+  const canvasCols = pageCols;
   function canvasHeightPx(widgets){
     if(!isCanvasLayout()) return 240;
     const bottom=(widgets||[]).reduce((m,w)=>Math.max(m,(Number(w.y)||0)+(Number(w.h)||0)),0);
@@ -966,7 +1019,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   }
   function updateCanvasHeight(grid,widgets){if(isCanvasLayout()&&grid)grid.style.setProperty('--canvas-height',`${canvasHeightPx(widgets)}px`);}
   function gridMetrics(grid) {
-    if(isCanvasLayout()) return {rect:grid.getBoundingClientRect(),gap:0,col:CANVAS_SNAP,row:CANVAS_SNAP,unitY:CANVAS_SNAP,cols:canvasCols(grid)};
+    if(isCanvasLayout()) {const {ux,zoom}=state.scale;return {rect:grid.getBoundingClientRect(),gap:0,col:ux*zoom,row:CANVAS_SNAP*zoom,unitY:CANVAS_SNAP*zoom,cols:pageCols()};}
     const style = getComputedStyle(grid); const gap = parseFloat(style.columnGap) || 16; const row = parseFloat(style.gridAutoRows) || 9.5; const rect = grid.getBoundingClientRect();
     return { rect, gap, col: (rect.width - gap * (GRID_COLS - 1)) / GRID_COLS, row, unitY: row + gap, cols:GRID_COLS };
   }
@@ -979,9 +1032,88 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   function pushUndo(snapshot){state.undo.push(snapshot);if(state.undo.length>40)state.undo.shift();const b=$('#undoLayoutBtn');if(b)b.disabled=false;}
   function undoLayout(){
     const last=state.undo.pop();if(!last||!state.editMode)return;
+    if(last.copies){last.copies.forEach(id=>state.copies.delete(id));removeWidgets(last.copies);return;}
+    if(last.cols!=null)state.cols=last.cols;
     for(const w of pageWidgets()){const p=last[w.id];if(p){Object.assign(w,{x:p.x,y:p.y,w:p.w,h:p.h});w.config=cloneConfig(p.config);}}
     state.layoutDirty=true;renderDashboard();
   }
+  function changeCols(direction){
+    const grid=$('#dashboardGrid'),edge=pageWidgets().reduce((m,w)=>Math.max(m,w.x+w.w),60),now=pageCols(),step=Math.max(4,Math.round(now*.06));
+    const next=Math.min(512,Math.max(edge,now+direction*step));
+    if(next===now){toast(direction<0?'Breiter geht nicht: Die Kacheln reichen schon bis zum Rand.':'Schmaler geht nicht.');return;}
+    pushUndo(layoutSnapshot());state.cols=next;markLayoutDirty();applyScale();updateCanvasHeight(grid,pageWidgets());scheduleFit();
+  }
+
+  /* ---- Several tiles at once ---- */
+  function select(ids,on=null){
+    if(on===null){state.selected.clear();ids.forEach(id=>state.selected.add(id));}
+    else ids.forEach(id=>on?state.selected.add(id):state.selected.delete(id));
+    showSelection();
+  }
+  function showSelection(){
+    const ids=[...state.selected];
+    $$('#dashboardGrid .widget').forEach(el=>el.classList.toggle('selected',state.selected.has(el.dataset.widgetId)));
+    $('.selection-bar')?.remove();if(!ids.length||!state.editMode)return;
+    const bar=document.createElement('div');bar.className='selection-bar';bar.setAttribute('role','toolbar');
+    bar.innerHTML=`<b>${ids.length} ausgewählt</b><button type="button" class="btn small" data-act="duplicate">Duplizieren</button>${pages().length>1?'<button type="button" class="btn small" data-act="move">Auf andere Seite</button>':''}<button type="button" class="btn small danger" data-act="remove">Entfernen</button><button type="button" class="widget-mini-btn" data-act="clear" title="Auswahl aufheben" aria-label="Auswahl aufheben">×</button>`;
+    document.body.append(bar);
+    $('[data-act=duplicate]',bar).onclick=()=>duplicateWidgets(ids);
+    $('[data-act=clear]',bar).onclick=()=>select([]);
+    $('[data-act=remove]',bar).onclick=()=>{if(confirm(t(ids.length===1?'Widget vom Dashboard entfernen?':`${ids.length} Kacheln vom Dashboard entfernen?`)))removeWidgets(ids);};
+    const move=$('[data-act=move]',bar);if(move)move.onclick=()=>window.PenguMenu.open(move,pages().filter(p=>p.id!==currentPage()?.id).map(p=>({label:p.name,raw:true,run:()=>moveToPage(ids,p)})));
+  }
+  async function removeWidgets(ids){
+    try{let d;for(const id of ids)d=await api('widgets/delete',{body:{id}});takeWidgets(d.widgets);renderDashboard();}catch(e){toast(e.message,'error');}
+  }
+  async function duplicateWidgets(ids){
+    try{
+      const d=await api('widgets/duplicate',{body:{ids}});takeWidgets(d.widgets);
+      if(isCanvasLayout()&&!isPhoneEditor()){
+        // Each copy lands as close to its original as there is room.
+        const widgets=pageWidgets(),placed=widgets.filter(w=>!Object.values(d.created).includes(w.id)).map(w=>({id:w.id,x:w.x,y:w.y,w:w.w,h:w.h}));
+        for(const [from,to] of Object.entries(d.created)){const a=widgets.find(w=>w.id===from),b=widgets.find(w=>w.id===to);if(!a||!b)continue;const slot=PenguLayout.nearestSlot({id:b.id,x:a.x,y:a.y+a.h+1,w:b.w,h:b.h},placed,pageCols());Object.assign(b,{x:slot.x,y:slot.y});placed.push(slot);}
+        state.layoutDirty=true;
+      }
+      const copies=Object.values(d.created);if(state.editMode){copies.forEach(id=>state.copies.add(id));pushUndo({copies});}
+      state.selected=new Set(copies);renderDashboard();toast(state.selected.size===1?'Kachel dupliziert.':t(`${state.selected.size} Kacheln dupliziert.`));
+      const first=$('.widget.selected',appRoot);first?.scrollIntoView({block:'nearest'});
+    }catch(e){toast(e.message,'error');}
+  }
+  /** Drags the whole selection as one block. */
+  function startGroupMove(ev,grid){
+    ev.preventDefault();ev.stopPropagation();state.cancelInteraction?.();
+    const before=layoutSnapshot(),widgets=pageWidgets(),base=positionSnapshot(widgets),m=gridMetrics(grid),ids=[...state.selected].filter(id=>base[id]),sx=window.scrollX,sy=window.scrollY;
+    grid._widgetElements=new Map($$('.widget',grid).map(n=>[n.dataset.widgetId,n]));for(const id of ids)grid._widgetElements.get(id)?.classList.add('dragging');
+    grid.classList.add('grid-reflowing');state.interactionActive=true;let latest=ev,frame=0,moved=false;
+    const paint=()=>{frame=0;const dx=(latest.clientX-ev.clientX+window.scrollX-sx)/m.col,dy=(latest.clientY-ev.clientY+window.scrollY-sy)/m.unitY;if(Math.abs(dx)+Math.abs(dy)>.6)moved=true;if(moved)applyPositionMap(PenguLayout.moveMany(ids,dx,dy,base,m.cols),widgets,grid);};
+    const move=e=>{if(e.pointerId!==ev.pointerId)return;e.preventDefault();latest=e;if(!frame)frame=requestAnimationFrame(paint);};
+    const finish=cancel=>{
+      if(frame){cancelAnimationFrame(frame);frame=0;if(!cancel)paint();}
+      for(const [type,fn] of handlers)window.removeEventListener(type,fn);
+      $$('.widget.dragging',grid).forEach(x=>x.classList.remove('dragging'));grid.classList.remove('grid-reflowing');state.interactionActive=false;state.cancelInteraction=null;delete grid._widgetElements;
+      if(cancel)applyPositionMap(base,widgets,grid);else if(layoutChangedFrom(base,widgets)){pushUndo(before);markLayoutDirty();}
+      scheduleFit();
+    };
+    const handlers=[['pointermove',move],['pointerup',e=>{if(e.pointerId===ev.pointerId){latest=e;if(!frame)frame=requestAnimationFrame(paint);finish(false);}}],['pointercancel',()=>finish(true)],['keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);}}]];
+    state.cancelInteraction=()=>finish(true);for(const [type,fn] of handlers)window.addEventListener(type,fn,{passive:false});
+  }
+  /** Drawing a frame on the empty canvas selects everything it touches. */
+  function startMarquee(ev,grid){
+    if(ev.button!==0||ev.pointerType!=='mouse'||ev.target!==grid)return;
+    ev.preventDefault();const add=ev.shiftKey||ev.ctrlKey||ev.metaKey,start=add?new Set(state.selected):new Set(),box=document.createElement('div');box.className='marquee';document.body.append(box);
+    const area=e=>({l:Math.min(ev.clientX,e.clientX),t:Math.min(ev.clientY,e.clientY),r:Math.max(ev.clientX,e.clientX),b:Math.max(ev.clientY,e.clientY)});
+    const move=e=>{const a=area(e);Object.assign(box.style,{left:a.l+'px',top:a.t+'px',width:a.r-a.l+'px',height:a.b-a.t+'px'});const hit=$$('.widget',grid).filter(el=>{const q=el.getBoundingClientRect();return q.left<a.r&&q.right>a.l&&q.top<a.b&&q.bottom>a.t;}).map(el=>el.dataset.widgetId);state.selected=new Set([...start,...hit]);$$('.widget',grid).forEach(el=>el.classList.toggle('selected',state.selected.has(el.dataset.widgetId)));};
+    const up=()=>{box.remove();window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);showSelection();};
+    if(!add){state.selected.clear();showSelection();}
+    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
+  }
+  document.addEventListener('keydown',e=>{
+    if(!state.editMode||$('#modalBackdrop')||e.target.closest('input,textarea,select'))return;
+    if(e.key==='Escape'&&state.selected.size&&!state.interactionActive){select([]);}
+    if((e.key==='Delete'||e.key==='Backspace')&&state.selected.size){e.preventDefault();$('.selection-bar [data-act=remove]')?.click();}
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'&&!isPhoneEditor()){e.preventDefault();select(pageWidgets().map(w=>w.id));}
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'&&state.selected.size){e.preventDefault();duplicateWidgets([...state.selected]);}
+  });
   function tidyLayout(){
     const grid=$('#dashboardGrid'),widgets=pageWidgets(),before=layoutSnapshot(),cols=canvasCols(grid);
     const next=PenguLayout.tidy(widgets.map(w=>({id:w.id,type:w.type,x:w.x,y:w.y,w:w.w,h:w.h,minW:canvasMinW(w),minH:canvasMinH(w)})),cols);
@@ -1001,14 +1133,14 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if(changed)updateCanvasHeight(grid,widgets);
   }
   function updateWidgetSizeClasses(el,w){
-    const px=isCanvasLayout()?w.w*8:w.w*56,py=isCanvasLayout()?w.h*8:w.h*40;
+    const px=isCanvasLayout()?w.w*state.scale.ux:w.w*56,py=isCanvasLayout()?w.h*8:w.h*40;
     if(w.type==='app'){el.classList.toggle('app-widget-xs',px<150);el.classList.toggle('app-widget-sm',px>=150&&px<260);el.classList.toggle('app-widget-lg',px>=260);}
     if(w.type==='app-group'){el.classList.toggle('app-group-sm',px<135||py<110);el.classList.toggle('app-group-lg',px>=135&&py>=110&&px>220&&py>150);el.classList.toggle('app-group-md',px>=135&&py>=110&&!(px>220&&py>150));}
     if(['homeassistant-entities','automation-entities'].includes(w.type)){el.classList.toggle('ha-widget-xs',px<150);el.classList.toggle('ha-widget-dense',(w.config?.entity_ids||[]).length>=4||px<280);}
   }
   function reflowPreview(id,candidate,base,widgets,cols){return PenguLayout.reflow(id,candidate,base,widgets,cols);}
   function layoutChangedFrom(base,widgets){return (widgets||[]).some(w=>{const b=base[w.id];return !b||w.x!==b.x||w.y!==b.y||w.w!==b.w||w.h!==b.h;});}
-  function startDrag(ev,el,widget,grid){startCanvasGesture(ev,el,widget,grid,false);}
+  function startDrag(ev,el,widget,grid){if(state.selected.size>1&&state.selected.has(widget.id)){startGroupMove(ev,grid);return;}startCanvasGesture(ev,el,widget,grid,false);}
   function startResize(ev,el,widget,grid){startCanvasGesture(ev,el,widget,grid,true);}
   function startCanvasGesture(ev,el,widget,grid,resize){
     if(ev.button!==undefined&&ev.button!==0)return;
@@ -1035,7 +1167,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       }
       const key=[p.x,p.y,p.w,p.h,target?.id||''].join(':');
       if(key!==lastKey){lastKey=key;applyPositionMap(target?{...base,[widget.id]:p}:reflowPreview(widget.id,p,base,widgets,m.cols),widgets,grid);}
-      overlay.innerHTML=snapped.guides.map(g=>`<span class="layout-guide ${g.axis}" style="${g.axis==='x'?'left':'top'}:${g.line*8}px"></span>`).join('')+`<span class="layout-measure" style="left:${p.x*8}px;top:${Math.max(0,p.y*8-27)}px">${p.w*8} × ${p.h*8} px${snapped.guides.some(g=>g.label)?' · '+esc(snapped.guides.find(g=>g.label).label):''}${target?' · Halten für Gruppe':''}</span>`;
+      overlay.innerHTML=snapped.guides.map(g=>`<span class="layout-guide ${g.axis}" style="${g.axis==='x'?'left':'top'}:${g.line*(g.axis==='x'?state.scale.ux:8)}px"></span>`).join('')+`<span class="layout-measure" style="left:${p.x*state.scale.ux}px;top:${Math.max(0,p.y*8-27)}px">${Math.round(p.w*state.scale.ux)} × ${p.h*8} px${snapped.guides.some(g=>g.label)?' · '+esc(snapped.guides.find(g=>g.label).label):''}${target?' · Halten für Gruppe':''}</span>`;
     };
     const move=e=>{if(e.pointerId!==ev.pointerId)return;e.preventDefault();latest=e;if(!frame)frame=requestAnimationFrame(paint);};
     const finish=async(cancel=false)=>{
@@ -1057,10 +1189,10 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancelHandler);window.addEventListener('keydown',escape);
   }
   function openGeometryModal(widget){
-    const grid=$('#dashboardGrid');
-    showModal('Position und Größe','Angaben in Pixeln · 8-Pixel-Schritte',`<div class="form-grid">${[['x','Links'],['y','Oben'],['w','Breite'],['h','Höhe']].map(([k,label])=>`<div class="field-row"><label>${label}</label><input id="geometry-${k}" type="number" min="0" step="8" value="${widget[k]*8}"></div>`).join('')}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="applyGeometry">Übernehmen</button>`,modal=>{
+    showModal('Position und Größe',t(`In Schritten des Rasters. Die Seite ist ${pageCols()} Schritte breit.`),`<div class="form-grid">${[['x','Links'],['y','Oben'],['w','Breite'],['h','Höhe']].map(([k,label])=>`<div class="field-row"><label>${label}</label><input id="geometry-${k}" type="number" min="0" step="1" value="${widget[k]}"></div>`).join('')}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="applyGeometry">Übernehmen</button>`,modal=>{
       $('#applyGeometry',modal).onclick=()=>{
-        const p={...widget};for(const k of ['x','y','w','h']){const value=Number($(`#geometry-${k}`,modal).value);if(!Number.isFinite(value))return;p[k]=Math.round(value/8);}
+        const grid=$('#dashboardGrid');
+        const p={...widget};for(const k of ['x','y','w','h']){const value=Number($(`#geometry-${k}`,modal).value);if(!Number.isFinite(value))return;p[k]=Math.round(value);}
         p.w=Math.max(canvasMinW(widget),Math.min(canvasCols(grid),512,p.w));p.h=Math.max(canvasMinH(widget),Math.min(512,p.h));p.x=Math.max(0,Math.min(canvasCols(grid)-p.w,p.x));p.y=Math.max(0,p.y);
         pushUndo(layoutSnapshot());applyPositionMap(reflowPreview(widget.id,p,positionSnapshot(pageWidgets()),pageWidgets(),canvasCols(grid)),pageWidgets(),grid);markLayoutDirty();closeModal();
       };
@@ -1081,7 +1213,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if(apps.length<2){toast('Für eine neue Gruppe werden mindestens zwei noch nicht gruppierte Apps benötigt.','error');return;}
     const rows=apps.map(app=>`<label class="group-app-pick"><input type="checkbox" data-group-pick="${attr(app.id)}"><span>${groupMiniIcon(app)}</span><span><strong>${esc(app.name)}</strong><small>${esc(app.category||hostOf(app.url))}</small></span></label>`).join('');
     showModal('App-Gruppe erstellen','Wähle mindestens zwei Apps. Bereits gruppierte Apps werden nicht doppelt angeboten.',`<div class="field-row"><label>Name${info('Leer lassen: PenguLab nimmt die gemeinsame Kategorie der Apps.','Netzwerk')}</label><input id="groupName" ></div><div class="app-group-pick-list">${rows}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="createAppGroup">Gruppe erstellen</button>`,modal=>{
-      $('#createAppGroup',modal).onclick=async()=>{const ids=$$('[data-group-pick]',modal).filter(x=>x.checked).map(x=>x.dataset.groupPick);if(ids.length<2){toast('Wähle mindestens zwei Apps.','error');return;}try{const d=await api('widgets/group',{body:{action:'create_from_apps',dashboard:pageParam(),app_ids:ids,title:$('#groupName',modal).value.trim()}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('App-Gruppe erstellt.');}catch(e){toast(e.message,'error')}};
+      $('#createAppGroup',modal).onclick=async()=>{const ids=$$('[data-group-pick]',modal).filter(x=>x.checked).map(x=>x.dataset.groupPick);if(ids.length<2){toast('Wähle mindestens zwei Apps.','error');return;}try{const d=await api('widgets/group',{body:{action:'create_from_apps',dashboard:pageParam(),app_ids:ids,title:$('#groupName',modal).value.trim()}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('App-Gruppe erstellt.');}catch(e){toast(e.message,'error')}};
     });
   }
 
@@ -1096,14 +1228,14 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       const bindRows=()=>{
         $$('[data-group-up]',modal).forEach(b=>b.onclick=()=>moveId(b.dataset.groupUp,-1));
         $$('[data-group-down]',modal).forEach(b=>b.onclick=()=>moveId(b.dataset.groupDown,1));
-        $$('[data-group-extract]',modal).forEach(b=>b.onclick=async()=>{if(!confirm(t('App aus der Gruppe lösen und als eigene Kachel aufs Dashboard legen?')))return;try{const d=await api('widgets/group',{body:{action:'extract_app',group_widget_id:widget.id,app_id:b.dataset.groupExtract}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('App wieder auf dem Dashboard.');}catch(e){toast(e.message,'error')}});
-        $('#groupAddAppBtn',modal)?.addEventListener('click',async()=>{const appId=$('#groupAddApp',modal).value;if(!appId)return;try{const d=await api('widgets/group',{body:{action:'add_app',group_widget_id:widget.id,app_id:appId}});state.boot.widgets=d.widgets;const fresh=state.boot.widgets.find(w=>w.id===widget.id);closeModal();if(fresh)openAppGroupSettings(fresh);else renderDashboard();toast('App zur Gruppe hinzugefügt.');}catch(e){toast(e.message,'error')}});
+        $$('[data-group-extract]',modal).forEach(b=>b.onclick=async()=>{if(!confirm(t('App aus der Gruppe lösen und als eigene Kachel aufs Dashboard legen?')))return;try{const d=await api('widgets/group',{body:{action:'extract_app',group_widget_id:widget.id,app_id:b.dataset.groupExtract}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('App wieder auf dem Dashboard.');}catch(e){toast(e.message,'error')}});
+        $('#groupAddAppBtn',modal)?.addEventListener('click',async()=>{const appId=$('#groupAddApp',modal).value;if(!appId)return;try{const d=await api('widgets/group',{body:{action:'add_app',group_widget_id:widget.id,app_id:appId}});takeWidgets(d.widgets);const fresh=state.boot.widgets.find(w=>w.id===widget.id);closeModal();if(fresh)openAppGroupSettings(fresh);else renderDashboard();toast('App zur Gruppe hinzugefügt.');}catch(e){toast(e.message,'error')}});
         let dragId='';
         $$('[data-group-row]',modal).forEach(row=>{row.ondragstart=e=>{dragId=row.dataset.groupRow;e.dataTransfer.effectAllowed='move';row.classList.add('sorting')};row.ondragend=()=>{dragId='';row.classList.remove('sorting')};row.ondragover=e=>{e.preventDefault();if(!dragId||dragId===row.dataset.groupRow)return;const from=ids.indexOf(dragId),to=ids.indexOf(row.dataset.groupRow);if(from<0||to<0)return;ids.splice(to,0,ids.splice(from,1)[0]);rerender();};});
       };
       bindRows();
-      $('#saveAppGroup',modal).onclick=async()=>{if(ids.length<2){toast('Eine Gruppe braucht mindestens zwei Apps.','error');return;}const title=$('#appGroupTitle',modal).value.trim()||'Apps';try{const d=await api('widgets/update',{body:{id:widget.id,title,config:{...(widget.config||{}),app_ids:ids}}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('App-Gruppe gespeichert.');}catch(e){toast(e.message,'error')}};
-      $('#dissolveGroup',modal).onclick=async()=>{if(!confirm(t('Gruppe auflösen und alle Apps wieder als einzelne Kacheln ablegen?')))return;try{const d=await api('widgets/group',{body:{action:'dissolve',group_widget_id:widget.id}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('Gruppe aufgelöst.');}catch(e){toast(e.message,'error')}};
+      $('#saveAppGroup',modal).onclick=async()=>{if(ids.length<2){toast('Eine Gruppe braucht mindestens zwei Apps.','error');return;}const title=$('#appGroupTitle',modal).value.trim()||'Apps';try{const d=await api('widgets/update',{body:{id:widget.id,title,config:{...(widget.config||{}),app_ids:ids}}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('App-Gruppe gespeichert.');}catch(e){toast(e.message,'error')}};
+      $('#dissolveGroup',modal).onclick=async()=>{if(!confirm(t('Gruppe auflösen und alle Apps wieder als einzelne Kacheln ablegen?')))return;try{const d=await api('widgets/group',{body:{action:'dissolve',group_widget_id:widget.id}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('Gruppe aufgelöst.');}catch(e){toast(e.message,'error')}};
     });
   }
 
@@ -1125,29 +1257,32 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if(dirtyBefore){await commitLayoutEdit();if(state.editMode)return;}
     try{
       const body=targetWidget.type==='app-group'?{action:'add_widget',source_widget_id:sourceWidget.id,group_widget_id:targetWidget.id}:{action:'create_from_widgets',source_widget_id:sourceWidget.id,target_widget_id:targetWidget.id};
-      const d=await api('widgets/group',{body});state.boot.widgets=d.widgets;state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(targetWidget.type==='app-group'?'App zur Gruppe hinzugefügt.':'App-Gruppe erstellt.');
+      const d=await api('widgets/group',{body});takeWidgets(d.widgets);state.cols=isPhoneEditor()?null:pageCols();state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(targetWidget.type==='app-group'?'App zur Gruppe hinzugefügt.':'App-Gruppe erstellt.');
     }catch(e){renderDashboard();toast(e.message,'error')}
   }
 
   /* ---- Pages ---- */
   function openPageModal(page=null){
-    showModal(page?'Seite bearbeiten':'Seite hinzufügen','Eine Seite ist ein eigenes Dashboard mit eigenen Kacheln.',`<div class="field-row"><label>Name${info('Steht oben als Reiter.','Netzwerk')}</label><input id="pageName" maxlength="40" value="${attr(page?.name||'')}"></div>${!page&&pages().length===1?`<div class="field-row"><label>Name der bisherigen Seite${info('Ab zwei Seiten braucht auch die erste einen Namen.')}</label><input id="firstPageName" maxlength="40" value="${attr(pages()[0].name==='Dashboard'?t('Übersicht'):pages()[0].name)}"></div>`:''}<label class="setting-line compact"><span class="setting-copy"><strong>Nur für Administratoren</strong><p>Andere Benutzer sehen die Seite nicht.</p></span><input id="pageAdmin" type="checkbox" ${page?.admin_only?'checked':''}></label>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="savePage">Speichern</button>`,modal=>{
-      $('#savePage',modal).onclick=async()=>{
+    showModal(page?'Seite bearbeiten':'Seite hinzufügen','Eine Seite ist ein eigenes Dashboard mit eigenen Kacheln.',`<div class="field-row"><label>Name${info('Steht oben als Reiter.','Netzwerk')}</label><input id="pageName" maxlength="40" value="${attr(page?.name||'')}"></div>${!page&&pages().length===1?`<div class="field-row"><label>Name der bisherigen Seite${info('Ab zwei Seiten braucht auch die erste einen Namen.')}</label><input id="firstPageName" maxlength="40" value="${attr(pages()[0].name==='Dashboard'?t('Übersicht'):pages()[0].name)}"></div>`:''}<label class="setting-line compact"><span class="setting-copy"><strong>Nur für Administratoren</strong><p>Andere Benutzer sehen die Seite nicht.</p></span><input id="pageAdmin" type="checkbox" ${page?.admin_only?'checked':''}></label>${page?'':`<div class="field-row"><label>Inhalt${info('Vorlagen legen passende Kacheln aus deinen Integrationen und Apps an. Danach kannst du alles ändern oder löschen.')}</label><select id="pageTemplate"><option value="">Leere Seite</option>${tiles.templates().map(x=>`<option value="${attr(x.key)}">Vorlage: ${esc(x.name)}</option>`).join('')}<option value="copy">Kopie der Seite, die gerade offen ist</option></select></div>`}`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="savePage">Speichern</button>`,modal=>{
+      const template=$('#pageTemplate',modal);template?.addEventListener('change',()=>{const name=$('#pageName',modal);if(!name.value||name.dataset.auto===name.value){name.value=name.dataset.auto=template.value&&template.value!=='copy'?t(tiles.templates().find(x=>x.key===template.value).name):'';}});
+      $('#savePage',modal).onclick=async e=>{
+        e.target.disabled=true;
         try{
           // Older dashboards still use the coarse grid, in which positions belong to one page only.
           if(!isCanvasLayout()&&!isPhoneEditor()&&state.view==='dashboard'){beginLayoutEdit();state.layoutDirty=true;await commitLayoutEdit();}
           const first=$('#firstPageName',modal)?.value.trim();if(first&&first!==pages()[0].name)await api('dashboards/save',{body:{id:pages()[0].id,name:first,admin_only:pages()[0].admin_only}});
-          const d=await api('dashboards/save',{body:{id:page?.id,name:$('#pageName',modal).value,admin_only:$('#pageAdmin',modal).checked}});
-          state.boot.dashboards=d.dashboards;closeModal();
+          const from=template?.value||'',extra=from==='copy'?{cols:pageCols(),widgets:pageWidgets().map(({type,title,config,x,y,w,h})=>({type,title,config,x,y,w,h}))}:from?{cols:tiles.TEMPLATE_COLS,widgets:await tiles.buildTemplate(from)}:{};
+          const d=await api('dashboards/save',{body:{id:page?.id,name:$('#pageName',modal).value,admin_only:$('#pageAdmin',modal).checked,...extra}});
+          state.boot.dashboards=d.dashboards;if(d.widgets)state.boot.widgets=d.widgets;closeModal();
           const target=pageHash(d.dashboards.find(p=>p.id===d.id));if(!page&&location.hash!==target)location.hash=target;else renderDashboard();
-        }catch(e){toast(e.message,'error');}
+        }catch(x){e.target.disabled=false;toast(x.message,'error');}
       };
     });
   }
   function openPagesModal(){
     const row=(p,i,all)=>`<li class="${p.id===currentPage()?.id?'active':''}"><span><b data-no-i18n>${esc(p.name)}</b>${p.admin_only?' <small class="badge">Nur Administratoren</small>':''}</span><button class="widget-mini-btn" data-up="${i}" title="Nach vorn" ${i?'':'disabled'}>↑</button><button class="widget-mini-btn" data-down="${i}" title="Nach hinten" ${i<all.length-1?'':'disabled'}>↓</button><button class="btn small" data-edit="${attr(p.id)}">Bearbeiten</button><button class="btn small danger" data-delete="${attr(p.id)}">Löschen</button></li>`;
     showModal('Seiten','Die erste Seite öffnet sich beim Start.',`<ul class="page-order">${pages().map(row).join('')}</ul>`,`<button class="btn" data-close-modal>Schließen</button><button class="btn primary" id="newPage">+ Seite</button>`,modal=>{
-      const run=async(route,body)=>{try{const d=await api(route,{body});state.boot.dashboards=d.dashboards;if(d.widgets)state.boot.widgets=d.widgets;if(!pages().some(p=>p.id===state.page))state.page=pages()[0].id;history.replaceState(null,'',pageHash(currentPage()));renderDashboard();if(pages().length>1)openPagesModal();else closeModal();}catch(e){toast(e.message,'error');}};
+      const run=async(route,body)=>{try{const d=await api(route,{body});state.boot.dashboards=d.dashboards;if(d.widgets)takeWidgets(d.widgets);if(!pages().some(p=>p.id===state.page))state.page=pages()[0].id;history.replaceState(null,'',pageHash(currentPage()));renderDashboard();if(pages().length>1)openPagesModal();else closeModal();}catch(e){toast(e.message,'error');}};
       const move=(i,d)=>{const order=pages().map(p=>p.id);order.splice(i+d,0,order.splice(i,1)[0]);run('dashboards/save',{order});};
       $$('[data-up]',modal).forEach(b=>b.onclick=()=>move(Number(b.dataset.up),-1));$$('[data-down]',modal).forEach(b=>b.onclick=()=>move(Number(b.dataset.down),1));
       $$('[data-edit]',modal).forEach(b=>b.onclick=()=>openPageModal(pages().find(p=>p.id===b.dataset.edit)));
@@ -1171,17 +1306,10 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       const rotate=()=>{clearInterval(kiosk.rotate);const every=Number(select.value);try{localStorage.setItem('pengulab-kiosk-rotate',select.value);}catch(_){/* private mode */}if(every)kiosk.rotate=setInterval(()=>{const all=pages();if(all.length>1&&!$('#modalBackdrop'))location.hash=pageHash(all[(all.findIndex(p=>p.id===state.page)+1)%all.length]);},every*1000);};
       select.onchange=rotate;rotate();
     }
-    fitKiosk();wakeKiosk();keepScreenOn();
+    applyScale();wakeKiosk();keepScreenOn();
   }
-  /** A layout made on a wide monitor is scaled down until it fits the width of the tablet. */
-  function fitKiosk(){
-    const grid=$('#dashboardGrid');if(!grid)return;grid.style.zoom='';
-    if(!document.body.classList.contains('kiosk')||!isCanvasLayout()||isPhoneEditor())return;
-    const need=Math.max(0,...pageWidgets().map(w=>(Number(w.x)+Number(w.w))*8));if(need>grid.clientWidth)grid.style.zoom=String(Math.max(.4,Math.floor(grid.clientWidth/need*1000)/1000));
-  }
-  window.addEventListener('resize',fitKiosk);
   function leaveKiosk(){
-    document.body.classList.remove('kiosk','kiosk-awake');clearInterval(kiosk.rotate);clearTimeout(kiosk.awake);$('.kiosk-exit')?.remove();fitKiosk();
+    document.body.classList.remove('kiosk','kiosk-awake');clearInterval(kiosk.rotate);clearTimeout(kiosk.awake);$('.kiosk-exit')?.remove();applyScale();
     kiosk.lock?.release?.().catch(()=>{});kiosk.lock=null;if(document.fullscreenElement)document.exitFullscreen?.().catch(()=>{});
     const url=new URL(location.href);url.searchParams.delete('kiosk');history.replaceState(null,'',url);
   }
@@ -1191,22 +1319,25 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   document.addEventListener('visibilitychange',keepScreenOn);
   document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&document.body.classList.contains('kiosk'))leaveKiosk();});
 
-  async function moveToPage(id,page){
+  async function moveToPage(ids,page){
+    ids=[].concat(ids);
     // Unsaved positions belong to the current page and would be lost otherwise.
     if(state.layoutDirty){await commitLayoutEdit();if(state.editMode)return;}
-    try{const d=await api('widgets/move',{body:{id,dashboard:page.id}});state.boot.widgets=d.widgets;state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(t(`Verschoben nach „${page.name}“.`));}
+    try{let d;for(const id of ids)d=await api('widgets/move',{body:{id,dashboard:page.id}});state.boot.widgets=d.widgets;state.cols=isPhoneEditor()?null:pageCols();state.selected.clear();state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(t(`Verschoben nach „${page.name}“.`));}
     catch(e){toast(e.message,'error');}
   }
 
   function openWidgetSettings(widget){
+    if(tiles.types.includes(widget.type)){tiles.configure(widget.type,widget);return;}
+    if(widget.type==='rss'){openFeedModal(widget);return;}
     if(widget.type==='heading'||widget.type==='note'){
       const note=widget.type==='note';
-      showModal(note?'Notiz':'Überschrift','',`<div class="field-row"><label>${note?'Titel':'Text'}</label><input id="widgetTitle" maxlength="100" value="${attr(widget.title||'')}"></div>${note?`<div class="field-row"><label>Text</label><textarea id="widgetText">${esc(widget.config?.text||'')}</textarea></div>`:''}`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetSettings">Speichern</button>`,modal=>{$('#saveWidgetSettings',modal).onclick=async()=>{const title=$('#widgetTitle',modal).value.trim();if(!note&&!title){toast('Bitte einen Text eingeben.','error');return;}try{const d=await api('widgets/update',{body:{id:widget.id,title,config:note?{...(widget.config||{}),text:$('#widgetText',modal).value}:widget.config}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('Gespeichert.');}catch(e){toast(e.message,'error')}}});
+      showModal(note?'Notiz':'Überschrift','',`<div class="field-row"><label>${note?'Titel':'Text'}</label><input id="widgetTitle" maxlength="100" value="${attr(widget.title||'')}"></div>${note?`<div class="field-row"><label>Text</label><textarea id="widgetText">${esc(widget.config?.text||'')}</textarea></div>`:''}`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetSettings">Speichern</button>`,modal=>{$('#saveWidgetSettings',modal).onclick=async()=>{const title=$('#widgetTitle',modal).value.trim();if(!note&&!title){toast('Bitte einen Text eingeben.','error');return;}try{const d=await api('widgets/update',{body:{id:widget.id,title,config:note?{...(widget.config||{}),text:$('#widgetText',modal).value}:widget.config}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('Gespeichert.');}catch(e){toast(e.message,'error')}}});
       return;
     }
     if(widget.type==='app'){
       const current=widget.config?.layout||'auto';
-      showModal('App-Widget Darstellung','Die Darstellung gilt nur für dieses Dashboard-Widget.',`<div class="field-row"><label>Layout</label><select id="appWidgetLayout"><option value="auto" ${current==='auto'?'selected':''}>Automatisch nach Größe</option><option value="vertical" ${current==='vertical'?'selected':''}>Icon oben · Text darunter</option><option value="horizontal" ${current==='horizontal'?'selected':''}>Icon links · Text daneben</option><option value="icon" ${current==='icon'?'selected':''}>Nur Icon</option></select></div><div class="widget-layout-preview"><span>1×1 wird bei Bedarf automatisch sehr kompakt dargestellt.</span></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetSettings">Speichern</button>`,modal=>{$('#saveWidgetSettings',modal).onclick=async()=>{const config={...(widget.config||{}),layout:$('#appWidgetLayout',modal).value};try{const d=await api('widgets/update',{body:{id:widget.id,config}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('Darstellung gespeichert.');}catch(e){toast(e.message,'error')}}});
+      showModal('App-Widget Darstellung','Die Darstellung gilt nur für dieses Dashboard-Widget.',`<div class="field-row"><label>Layout</label><select id="appWidgetLayout"><option value="auto" ${current==='auto'?'selected':''}>Automatisch nach Größe</option><option value="vertical" ${current==='vertical'?'selected':''}>Icon oben · Text darunter</option><option value="horizontal" ${current==='horizontal'?'selected':''}>Icon links · Text daneben</option><option value="icon" ${current==='icon'?'selected':''}>Nur Icon</option></select></div><div class="widget-layout-preview"><span>1×1 wird bei Bedarf automatisch sehr kompakt dargestellt.</span></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetSettings">Speichern</button>`,modal=>{$('#saveWidgetSettings',modal).onclick=async()=>{const config={...(widget.config||{}),layout:$('#appWidgetLayout',modal).value};try{const d=await api('widgets/update',{body:{id:widget.id,config}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('Darstellung gespeichert.');}catch(e){toast(e.message,'error')}}});
       return;
     }
     if(widget.type==='app-group'){
@@ -1235,12 +1366,13 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       freeApps.length ? {key:'app',name:'App-Kachel',desc:'Eine vorhandene App als Schnellstart.',icon:'A'} : null,
       freeApps.length >= 2 ? {key:'app-group',name:'App-Gruppe',desc:'Mehrere Apps in einem kompakten Ordner bündeln.',icon:'▦'} : null,
       {key:'heading',name:'Überschrift',desc:'Teilt die Seite in Abschnitte.',icon:'T'},
+      ...tiles.catalog(),
       {key:'clock',name:'Uhr',desc:'Uhrzeit und Datum.',icon:'C'},
       {key:'note',name:'Notiz',desc:'Kurze Notiz direkt auf dem Dashboard.',icon:'N'},
       installedTypes.has('rss') ? {key:'rss',name:'RSS / Atom',desc:'News und Feeds anzeigen.',icon:'R'} : null,
       installedTypes.has('penguops-health') ? {key:'penguops-health',name:'PenguOps',desc:'Zustand des Homelabs und offene Befunde.',icon:'♥'} : null,
       installedTypes.has('ipmanager-summary') ? {key:'ipmanager-summary',name:'IP Manager',desc:'Netze und dokumentierte Geräte.',icon:'IP'} : null,
-      ...integrations.filter(i=>i.enabled).map(i=>({key:'integration:'+i.id,name:i.name,desc:['homeassistant','iobroker','nodered'].includes(i.type)?'Sensoren, Schalter, Lichter und Cover auswählen.':`${i.type} Status`,icon:initials(i.name)})),
+      ...integrations.filter(i=>i.enabled).map(i=>({key:'integration:'+i.id,name:i.name,desc:['homeassistant','iobroker','nodered'].includes(i.type)?'Sensoren, Schalter, Lichter und Cover auswählen.':tiles.kindOf(i.type),icon:initials(i.name)})),
     ].filter(Boolean);
     showModal('Widget hinzufügen','Wähle, was auf dem Dashboard erscheinen soll.', `<div class="widget-picker">${cards.map(c=>`<button class="widget-choice" type="button" data-widget-choice="${attr(c.key)}"><strong>${esc(c.name)}</strong><span>${esc(c.desc)}</span></button>`).join('') || '<p>Installiere zuerst Pakete im PenguHub oder lege Apps an.</p>'}</div>`, '', modal => {
       $$('[data-widget-choice]',modal).forEach(btn=>btn.addEventListener('click',()=>configureWidgetChoice(btn.dataset.widgetChoice)));
@@ -1267,19 +1399,27 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if (key === 'note') {
       showModal('Notiz','Kurzer Text für dein Dashboard.',`<div class="field-row"><label>Titel (optional)</label><input id="widgetTitle"></div><div class="field-row"><label>Text${info('Bleibt so stehen, wie du ihn schreibst, mit Zeilenumbrüchen.')}</label><textarea id="widgetText"></textarea></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const title=$('#widgetTitle',modal).value,text=$('#widgetText',modal).value;closeModal();createWidget({type:'note',title,config:{text},w:6,h:2*GRID_SCALE});}});return;
     }
-    if (key === 'rss') {
-      showModal('RSS / Atom Feed','Feed wird serverseitig geladen.',`<div class="field-row"><label>Titel${info('Steht oben auf der Kachel. Leer lassen für „News“.')}</label><input id="widgetTitle"></div><div class="field-row"><label>Feed-Adresse${info('Die Adresse des RSS- oder Atom-Feeds, nicht die der Webseite. Viele Seiten verlinken ihn ganz unten.','https://www.heise.de/rss/heise-atom.xml')}</label><input id="feedUrl" type="url" inputmode="url"></div><div class="field-row"><label>Max. Meldungen</label><input id="feedLimit" type="number" min="1" max="15" value="6"></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const title=$('#widgetTitle',modal).value,feed_url=$('#feedUrl',modal).value,limit=Number($('#feedLimit',modal).value)||6;if(!feed_url){toast('Feed URL fehlt.','error');return;}closeModal();createWidget({type:'rss',title,config:{feed_url,limit,verify_tls:true},w:12,h:3*GRID_SCALE});}});
-    }
+    if (key === 'rss') { openFeedModal(); return; }
+    if (tiles.types.includes(key)) tiles.configure(key);
+  }
+  function openFeedModal(widget=null){
+    const c=widget?.config||{};
+    showModal('RSS / Atom Feed','Feed wird serverseitig geladen.',`<div class="field-row"><label>Titel${info('Steht oben auf der Kachel. Leer lassen für „News“.')}</label><input id="widgetTitle" maxlength="100" value="${attr(widget?.title||'')}"></div><div class="field-row"><label>Feed-Adresse${info('Die Adresse des RSS- oder Atom-Feeds, nicht die der Webseite. Viele Seiten verlinken ihn ganz unten.','https://www.heise.de/rss/heise-atom.xml')}</label><input id="feedUrl" type="url" inputmode="url" value="${attr(c.feed_url||'')}"></div><div class="field-row"><label>Max. Meldungen</label><input id="feedLimit" type="number" min="1" max="15" value="${Number(c.limit)||6}"></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">${widget?'Speichern':'Hinzufügen'}</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=async()=>{
+      const title=$('#widgetTitle',modal).value.trim(),feed_url=$('#feedUrl',modal).value.trim(),limit=Number($('#feedLimit',modal).value)||6;if(!feed_url){toast('Feed URL fehlt.','error');return;}
+      if(!widget){closeModal();createWidget({type:'rss',title,config:{feed_url,limit,verify_tls:true},w:12,h:3*GRID_SCALE});return;}
+      try{const d=await api('widgets/update',{body:{id:widget.id,title,config:{...c,feed_url,limit}}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('Gespeichert.');}catch(e){toast(e.message,'error');}
+    };});
   }
 
   async function createWidget(payload){
     try{
-      payload={dashboard:pageParam(),...payload};
-      if(isCanvasLayout()){
+      payload={dashboard:pageParam(),...payload};const units=payload.units;delete payload.units;
+      if(units)payload=isCanvasLayout()?{...payload,...units}:{...payload,w:Math.ceil(units.w/7),h:Math.max(4,Math.ceil(units.h/3.2))};
+      else if(isCanvasLayout()){
         const oldW=Math.max(1,Number(payload.w)||6),oldH=Math.max(1,Number(payload.h)||8);
         payload={...payload,config:{...(payload.config||{}),layout_engine:'canvas8'},w:Math.max(canvasMinW(payload),Math.round(oldW*7)),h:payload.type==='heading'?5:Math.max(canvasMinH(payload),Math.round(oldH*3.2))};
       }
-      const d=await api('widgets/create',{body:payload});state.boot.widgets=d.widgets;if(state.view==='dashboard')renderDashboard();else render();toast('Widget hinzugefügt.');
+      const d=await api('widgets/create',{body:payload});takeWidgets(d.widgets);if(state.view==='dashboard')renderDashboard();else render();toast('Widget hinzugefügt.');
     }catch(e){toast(e.message,'error')}
   }
 
@@ -1323,8 +1463,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       $('#appName',modal).addEventListener('input',updatePreview);
       $('#appImage',modal).addEventListener('input',()=>{if($('#appImage',modal).value.trim())detectedImage='';updatePreview()});
       $('#lookupFavicon',modal).onclick=async()=>{const url=$('#appUrl',modal).value.trim();if(!url){toast('Bitte zuerst die Adresse eingeben.','error');return;}const btn=$('#lookupFavicon',modal);btn.disabled=true;btn.textContent='Suche…';try{const d=await api('apps/favicon',{body:{url,verify_tls:true}});detectedImage=d.image||'';refreshFavicon=true;$('#appImage',modal).value='';updatePreview();$('#faviconHelp',modal).textContent=detectedImage?'Gefunden, wird beim Speichern übernommen.':'Kein Symbol gefunden. Du kannst eine Bildadresse eintragen.';}catch(e){$('#faviconHelp',modal).textContent=e.message;toast(e.message,'error')}finally{btn.disabled=false;btn.textContent='Symbol jetzt suchen'}};
-      $('#saveApp',modal).onclick=async()=>{const manualImage=$('#appImage',modal).value.trim();const payload={id:app?.id,name:$('#appName',modal).value,url:$('#appUrl',modal).value,category:$('#appCategoryField',modal).value,image:manualImage || detectedImage || '',description:$('#appDescription',modal).value,add_to_dashboard:addToDashboard,dashboard:pageParam(),monitor:monitor.classList.contains('on'),refresh_favicon:refreshFavicon};try{const d=await api('apps/save',{body:payload});state.boot.apps=d.apps;state.boot.widgets=d.widgets;closeModal();renderApps();toast('App gespeichert.');setTimeout(pollAppStatus,8000);}catch(e){toast(e.message,'error')}};
-      $('#deleteApp',modal)?.addEventListener('click',async()=>{if(!confirm(t(`App „${app.name}“ löschen?`)))return;try{const d=await api('apps/delete',{body:{id:app.id}});state.boot.apps=d.apps;state.boot.widgets=d.widgets;closeModal();renderApps();toast('App gelöscht.');}catch(e){toast(e.message,'error')}});
+      $('#saveApp',modal).onclick=async()=>{const manualImage=$('#appImage',modal).value.trim();const payload={id:app?.id,name:$('#appName',modal).value,url:$('#appUrl',modal).value,category:$('#appCategoryField',modal).value,image:manualImage || detectedImage || '',description:$('#appDescription',modal).value,add_to_dashboard:addToDashboard,dashboard:pageParam(),monitor:monitor.classList.contains('on'),refresh_favicon:refreshFavicon};try{const d=await api('apps/save',{body:payload});state.boot.apps=d.apps;takeWidgets(d.widgets);closeModal();renderApps();toast('App gespeichert.');setTimeout(()=>tiles.poll(true),8000);}catch(e){toast(e.message,'error')}};
+      $('#deleteApp',modal)?.addEventListener('click',async()=>{if(!confirm(t(`App „${app.name}“ löschen?`)))return;try{const d=await api('apps/delete',{body:{id:app.id}});state.boot.apps=d.apps;takeWidgets(d.widgets);closeModal();renderApps();toast('App gelöscht.');}catch(e){toast(e.message,'error')}});
     });
   }
 
@@ -1518,6 +1658,13 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     closeModal(); const wrap=document.createElement('div');wrap.className='modal-backdrop';wrap.id='modalBackdrop';wrap.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(subtitle||'')}</p></div><button class="modal-close" data-close-modal aria-label="Schließen">×</button></div><div class="modal-body">${bodyHtml}</div>${footerHtml?`<div class="modal-footer">${footerHtml}</div>`:''}</div>`;document.body.appendChild(wrap);wrap.addEventListener('mousedown',e=>{if(e.target===wrap)closeModal()});$$('[data-close-modal]',wrap).forEach(b=>b.addEventListener('click',closeModal));onMount?.(wrap);setTimeout(()=>(wrap.querySelector('.modal-body :is(input,select,textarea):not([type=hidden])')||wrap.querySelector('.modal-body button:not(.info-btn),.modal-footer .primary,button'))?.focus(),20);
   }
   function closeModal(){document.getElementById('modalBackdrop')?.remove();}
+
+  // The sidebar, the window and the full screen view all change the width of the page.
+  let widthSeen=0;
+  new ResizeObserver(()=>{const w=appRoot.clientWidth;if(w===widthSeen||state.view!=='dashboard')return;widthSeen=w;requestAnimationFrame(()=>{applyScale();scheduleFit();});}).observe(appRoot);
+
+  const tiles = window.PenguTiles({$, $$, esc, attr, t, info, api, state, isAdmin, showModal, closeModal, toast, fmt, fmtWhen, fmtTime, LOCALE, pageWidgets, widgetTitle, paintAppStatus, scheduleFit, isRemote, isPhone: isPhoneEditor, integrationOption, historyBucket, sparkline, createWidget, takeWidgets, renderDashboard, openIntegrationModal,
+    showWidget: id => { const el = $(`.widget[data-widget-id="${CSS.escape(id)}"]`); el?.scrollIntoView({block: 'center'}); el?.focus({preventScroll: true}); }});
 
   function setupGlobalSearch() {
     $('#globalSearchButton')?.addEventListener('click',openGlobalSearch);

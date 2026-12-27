@@ -59,7 +59,7 @@
   function openMenu(anchor, items) {
     const same = menu?.anchor === anchor; closeMenu(); if (same) return;
     const el = document.createElement('div'); el.className = 'menu-popover'; el.setAttribute('role', 'menu');
-    for (const item of items) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = t(item.label); if (item.danger) b.className = 'danger'; b.onclick = () => { closeMenu(); item.run(); }; el.append(b); }
+    for (const item of items) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = item.raw ? item.label : t(item.label); if (item.raw) b.dataset.noI18n = ''; if (item.danger) b.className = 'danger'; b.onclick = () => { closeMenu(); item.run(); }; el.append(b); }
     document.body.append(el); place(el, anchor); anchor.setAttribute('aria-expanded', 'true'); menu = {el, anchor}; el.querySelector('button')?.focus({preventScroll: true});
     el.onkeydown = e => { const all = [...el.children], d = {ArrowDown: 1, ArrowUp: -1}[e.key]; if (d) { e.preventDefault(); all[(all.indexOf(document.activeElement) + d + all.length) % all.length].focus(); } };
   }

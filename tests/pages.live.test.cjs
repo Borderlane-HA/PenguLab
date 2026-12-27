@@ -78,7 +78,7 @@ const php=code=>{const r=spawnSync('php',['-r',`$p=new PDO('sqlite:${data}/pengu
  const worker=()=>new Promise((ok,bad)=>spawn('php',[root+'/bin/penguops-worker.php','--once'],{env,stdio:'ignore'}).on('exit',c=>c?bad(Error('worker '+c)):ok())),later=()=>php(`$p->exec('UPDATE app_status SET checked_at=checked_at-70,since=since-70');`);
  const id=(await api('bootstrap')).apps.find(a=>a.name==='Router').id,status=async()=>(await api('apps/status')).status[id];
  await worker();assert.equal((await status()).ok,true);answer=503;later();await worker();assert.equal((await status()).ok,true);later();await worker();const down=await status();assert.equal(down.ok,false);assert.equal(down.error,'HTTP 503');
- await page.goto(base+'#dashboard');await page.reload();await page.waitForSelector('.app-dot.off');assert.match(await page.locator('.app-dot.off').first().getAttribute('title'),/Nicht erreichbar seit/);assert.match(await page.locator('#healthText').innerText(),/offline/);
+ await page.goto(base+'#dashboard');await page.reload();await page.waitForSelector('.app-dot.off');assert.match(await page.locator('.app-dot.off').first().getAttribute('title'),/Nicht erreichbar seit/);assert.match(await page.locator('#healthText').innerText(),/^1 Hinweis$/);
  answer=200;later();await worker();assert.equal((await status()).ok,true);
  await api('apps/save',{id,name:'Router',url:appUrl,monitor:false});await worker();assert.equal(await status(),undefined);
 

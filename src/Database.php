@@ -111,7 +111,7 @@ final class Database
     public function dashboards(): array
     {
         $this->defaultDashboardId();
-        return array_map(static fn(array $d): array => ['id' => (string)$d['id'], 'name' => (string)$d['name'], 'admin_only' => (bool)$d['admin_only'], 'is_default' => (bool)$d['is_default']],
+        return array_map(static fn(array $d): array => ['id' => (string)$d['id'], 'name' => (string)$d['name'], 'admin_only' => (bool)$d['admin_only'], 'is_default' => (bool)$d['is_default'], 'cols' => (int)$d['cols']],
             $this->pdo->query('SELECT * FROM dashboards ORDER BY position ASC, created_at ASC, id ASC')->fetchAll());
     }
 
@@ -239,6 +239,7 @@ CREATE TABLE IF NOT EXISTS integration_metric_samples (
     FOREIGN KEY(integration_id) REFERENCES integrations(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_integration_metric_samples_lookup ON integration_metric_samples(integration_id, metric, sampled_at DESC);
+CREATE TABLE IF NOT EXISTS history_cache (slot TEXT PRIMARY KEY, data_json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS widget_data_cache (
     widget_id TEXT PRIMARY KEY,
     data_json TEXT NOT NULL DEFAULT '{}',
@@ -285,7 +286,8 @@ SQL;
         $this->addColumn('apps', 'monitor', 'INTEGER NOT NULL DEFAULT 1');
         $this->addColumn('dashboards', 'position', 'INTEGER NOT NULL DEFAULT 0');
         $this->addColumn('dashboards', 'admin_only', 'INTEGER NOT NULL DEFAULT 0');
-        $this->setMeta('schema_version', '6');
+        $this->addColumn('dashboards', 'cols', 'INTEGER NOT NULL DEFAULT 0');
+        $this->setMeta('schema_version', '7');
     }
 
     private function addColumn(string $table, string $column, string $definition): void

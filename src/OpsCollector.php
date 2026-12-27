@@ -89,7 +89,7 @@ final class OpsCollector
     }
 
     /** Packages without ops.php: use percentages and mapped JSON fields. */
-    private static function generic(array $s): array
+    public static function generic(array $s): array
     {
         $out = [];
         foreach ($s as $key => $value) if (is_string($key) && str_ends_with($key, '_percent') && is_numeric($value)) $out[$key] = ['label' => ucfirst(str_replace('_', ' ', substr($key, 0, -8))), 'value' => $value, 'unit' => '%'];

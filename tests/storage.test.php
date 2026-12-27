@@ -12,8 +12,9 @@ $db=new PenguLab\Database($dir,$root);$addons=new PenguLab\AddonManager($db,$roo
 $addons->install('iobroker');$addons->install('nodered');
 $types=array_column($addons->integrationTypes(),'type');check(in_array('iobroker',$types)&&in_array('nodered',$types),'new addons registered');
 $db->pdo()->exec('DELETE FROM widgets');$db->setSetting('layout_engine','canvas8');
-$a=create_widget($db,$addons,['type'=>'automation-entities','config'=>['integration_id'=>'test','entity_ids'=>['x']],'x'=>0,'y'=>0,'w'=>20,'h'=>10]);
-$b=create_widget($db,$addons,['type'=>'clock','x'=>22,'y'=>0,'w'=>20,'h'=>11]);
+$ctx=['db'=>$db,'addons'=>$addons,'integrations'=>new PenguLab\IntegrationManager($db,$addons,new PenguLab\Secrets($dir))];
+$a=create_widget($ctx,['type'=>'automation-entities','config'=>['integration_id'=>'test','entity_ids'=>['x']],'x'=>0,'y'=>0,'w'=>20,'h'=>10]);
+$b=create_widget($ctx,['type'=>'clock','x'=>22,'y'=>0,'w'=>20,'h'=>11]);
 $items=$db->widgets();$items[0]['y']=15;save_layout($db,$items,'canvas8');$saved=$db->widgets();check(array_column($saved,'y','id')[$items[0]['id']]===15,'save coordinates');
 $bad=$saved;$bad[0]['x']=$bad[1]['x'];$bad[0]['y']=$bad[1]['y'];
 $rejected=false;try{save_layout($db,$bad,'canvas8');}catch(RuntimeException $e){$rejected=true;}

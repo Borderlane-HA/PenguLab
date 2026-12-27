@@ -1,15 +1,59 @@
+# 2.15.0 · 2026-12-27
+
+Das Dashboard zeigt zuerst, was Aufmerksamkeit braucht. Kacheln öffnen Details mit Verlauf, das Layout nutzt die ganze Breite, es gibt fünf neue Kacheln und Seitenvorlagen.
+
+## Probleme zuerst
+
+- **Oben in der Leiste** steht „Alles in Ordnung“, „6 Hinweise“ oder „2 Probleme“. Ein Klick zeigt die Liste, sortiert nach Schwere, ein weiterer führt zum Dienst. Auf dem Handy erscheint dafür ein Knopf, sobald etwas ansteht.
+- **Betroffene Kacheln** bekommen einen farbigen Rand, und statt „Online“ steht dort die Zahl der Befunde.
+- Mit PenguOps gelten dessen Regeln, Grenzwerte und Wartungszeiten. Ohne PenguOps bewertet PenguLab die zuletzt geladenen Werte.
+
+## Kacheln anklicken
+
+- Ein Klick auf eine Dienst-Kachel öffnet offene Befunde, den **Verlauf** über 3 Stunden bis 30 Tage, weitere Werte und bei Pi-hole und AdGuard Home die letzten Blockierungen. **Öffnen** führt zur Oberfläche des Dienstes.
+- **Warum?** neben einem Befund gibt die Frage direkt an die KI in PenguOps weiter.
+- Sensoren aus Home Assistant zeigen ihren Verlauf aus Home Assistant.
+
+## Platz nutzen
+
+- Das Layout **füllt immer die Breite des Fensters**. Die Anordnung bleibt dabei erhalten. In schmalen Fenstern werden die Kacheln erst schmaler, dann insgesamt kleiner.
+- Mit **Kachelbreite − / +** im Editor bleibt rechts Platz für weitere Spalten.
+- Ist eine Kachel höher als nötig, erscheinen darin Kurven oder die zuletzt blockierten Domains. Abschaltbar je Integration unter „Freien Platz nutzen“.
+- Bei Pi-hole und AdGuard Home steht der Zustand nur noch einmal in der Kachel.
+
+## Neue Kacheln
+
+- **Einzelwert**: eine Zahl groß, mit Verlauf im Hintergrund, aus jedem Dienst oder Sensor.
+- **Vergleich**: mehrere Dienste untereinander, zum Beispiel alle DNS-Filter mit Summe.
+- **Kalender**, **Wetter** und **Kamera** aus Home Assistant. Die Kamera zeigt Einzelbilder alle 2 Sekunden bis 5 Minuten. Das Zugangstoken bleibt auf dem Server.
+
+## Bearbeiten
+
+- **Mehrere Kacheln auswählen** mit Umschalt + Klick oder einem Rahmen, auf dem Tablet über „Auswählen“. Danach gemeinsam verschieben, duplizieren (Strg + D), auf eine andere Seite legen oder entfernen (Entf).
+- **Seitenvorlagen** für Netzwerk, Server, Smart Home und Wandtablet. Sie entstehen aus den eigenen Integrationen und Apps. Auch eine Kopie der offenen Seite ist möglich.
+- „Abbrechen“ nimmt auch Kopien zurück, die beim Bearbeiten entstanden sind.
+- „Position und Größe“ rechnet in Rasterschritten statt in Pixeln. RSS-Kacheln lassen sich nachträglich ändern.
+
+## Nach dem Update
+
+1. Container neu bauen und starten (`docker compose up -d --build`).
+2. Alle Kacheln bleiben an ihrem Platz. Auf breiten Bildschirmen werden sie breiter, weil das Layout jetzt das Fenster füllt. Wem das zu breit ist, der stellt es mit „Kachelbreite −“ ein.
+3. Kalender, Wetter und Kamera brauchen keine neuen Rechte, das vorhandene Home-Assistant-Token genügt.
+
 # 2.14.0 · 2026-12-27
 
 Mehrere Dashboard-Seiten, 22 Themes mit Umschalter in der Kopfzeile, eigenes Theme mit Hintergrundbild, Status an den Apps, Info-Knöpfe statt vorausgefüllter Felder und PenguLab als App auf dem Handy.
 
-## Aussehen
+<details><summary>Alle Änderungen in 2.14.0</summary>
+
+### Aussehen
 
 - **Theme-Umschalter in der Kopfzeile** auf jeder Seite. Neben System, Hell und Dunkel gibt es Packeis und Hochkontrast, sieben aus dem Editor (Nord, Dracula, Tokyo Night, Catppuccin, Gruvbox, Solarized dunkel und hell) und zehn für den Serverkeller: Terminal, Bernstein-Monitor, Synthwave, Cyberdeck, Blaupause, Heimcomputer, Handheld, Bluescreen, Weltraum und E-Ink. Raster, Sterne, Bildzeilen und Zeichenregen lassen sich abschalten.
 - **Eigenes Theme** unter *Einstellungen → Themes*: vier Farben, Ecken, Schriftart und Effekt, auf Wunsch von einem fertigen Theme ausgehend. PenguLab warnt, wenn Text schlecht lesbar wird.
 - **Eigenes Hintergrundbild** mit Helligkeit, Unschärfe und Deckkraft der Kacheln. Es funktioniert mit jedem Theme.
 - Das Aussehen gehört zum Benutzerkonto. Administratoren können ihres zur Vorgabe für alle machen, die noch nichts gewählt haben.
 
-## Dashboard
+### Dashboard
 
 - **Mehrere Seiten** als Reiter, sortierbar, auf Wunsch nur für Administratoren. Kacheln lassen sich auf eine andere Seite verschieben.
 - **Überschrift** als neue Kachel, um eine Seite zu gliedern.
@@ -18,22 +62,24 @@ Mehrere Dashboard-Seiten, 22 Themes mit Umschalter in der Kopfzeile, eigenes The
 - **Status an Apps**: PenguLab ruft jede App einmal pro Minute auf und zeigt einen grünen oder roten Punkt. Erst der zweite Fehlschlag zählt. Ausfälle stehen auch in PenguOps und gehen, falls eingerichtet, aufs Handy. Je App abschaltbar.
 - Pausieren und Anhalten von Pi-hole und AdGuard Home sitzen jetzt im Menü **⋯** der Kachel. „Schutz fortsetzen“ bleibt sichtbar.
 
-## Formulare
+### Formulare
 
 - In den Feldern stehen keine Beispielwerte mehr. Neben jeder Beschriftung erklärt ein **Info-Knopf** beim Darüberfahren oder Antippen, was hineingehört, mit Beispiel. Das gilt für Apps, Widgets, alle Integrationen, IP-Manager, Benutzer und PenguOps.
 - Bei Integrationen steht dabei, wo man Token und Schlüssel findet und welche Rechte nötig sind.
 - Der IP-Manager schlägt die nächste freie Adresse vor, trägt sie aber nicht mehr ungefragt ein.
 
-## Handy
+### Handy
 
 - PenguLab lässt sich als App installieren. Android und Desktop-Browser verlangen dafür HTTPS, auf dem iPhone geht es über „Zum Home-Bildschirm“.
 - Ist der Server nicht erreichbar, erscheint eine eigene Seite, die sich von selbst wieder verbindet. Zwischengespeichert werden nur Programmdateien, nie Inhalte.
 
-## Nach dem Update
+### Nach dem Update
 
 1. Container neu bauen und starten (`docker compose up -d --build`). Der Statuspunkt an den Apps kommt vom Hintergrunddienst.
 2. Das bisherige Dashboard wird die erste Seite. Das gewählte Theme bleibt.
 3. Wer nginx mit PHP-FPM benutzt, ergänzt die Freigabeliste um die drei neuen Dateien, siehe README.
+
+</details>
 
 # 2.13.0 · 2026-12-26
 

@@ -3,7 +3,7 @@
  * PBS, Docker, Pi-hole and AdGuard Home plus stand-ins for the AI providers.
  * node tests/fixtures/homelab.cjs <port>   or   require(...).start(port)
  * GET /__set?key=value changes the state, GET /__log returns and empties the request log. */
-const http = require('http'), crypto = require('crypto');
+const http = require('http'), crypto = require('crypto'), zlib = require('zlib');
 
 // Put together at runtime: secret scanners would report a complete example key.
 const FAKE_KEY = ['sk', 'abc'.repeat(8) + '0123456789'].join('-');
@@ -28,6 +28,10 @@ exports.start = (port, extra) => {
     ['sensor.serverraum_temperatur', '27.4', {friendly_name: 'Serverraum Temperatur', unit_of_measurement: '°C'}, 60],
     ['switch.guest', state.guest || 'off', {friendly_name: 'Gäste Decke'}, 7000],
     ['sensor.aquarium_ph', 'unavailable', {friendly_name: 'Aquarium pH'}, 9000],
+    ['calendar.familie', 'on', {friendly_name: 'Familie'}, 9000],
+    ['calendar.muell', 'off', {friendly_name: 'Müllabfuhr'}, 9000],
+    ['weather.zuhause', 'partlycloudy', {friendly_name: 'Zuhause', temperature: 3.4, temperature_unit: '°C', humidity: 81, wind_speed: 14.4, wind_speed_unit: 'km/h', supported_features: 3}, 600],
+    ['camera.einfahrt', 'idle', {friendly_name: 'Einfahrt'}, 600],
     ['person.anna', 'home', {friendly_name: 'Anna', user_id: ANNA}, 30000],
   ].map(([entity_id, s, attributes, ago]) => ({entity_id, state: s, attributes, last_changed: iso(ago), last_updated: iso(ago), context: {id: 'c', parent_id: null, user_id: null}}));
   const trace = () => ({
@@ -47,11 +51,30 @@ exports.start = (port, extra) => {
     {when: iso(420), name: 'Flur Licht bei Bewegung', message: 'triggered by state of binary_sensor.flur_bewegung', source: 'state of binary_sensor.flur_bewegung', domain: 'automation', entity_id: 'automation.flur_licht_bei_bewegung', context_id: 'ctx1'},
     {when: iso(419), name: 'Flur Decke', state: 'on', entity_id: 'light.flur', context_domain: 'automation', context_name: 'Flur Licht bei Bewegung', context_message: 'triggered by state of binary_sensor.flur_bewegung', context_source: 'state of binary_sensor.flur_bewegung', context_entity_id: 'automation.flur_licht_bei_bewegung', context_event_type: 'automation_triggered'},
   ].filter(e => !entity || e.entity_id === entity);
+  const day = n => { const d = new Date(Date.now() + n * 864e5); return new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Berlin'}).format(d); };
+  const calendars = {
+    'calendar.familie': () => [
+      {summary: 'Zahnarzt', start: {dateTime: day(1) + 'T09:30:00+01:00'}, end: {dateTime: day(1) + 'T10:15:00+01:00'}, location: 'Praxis am Markt'},
+      {summary: 'Skifahren', start: {date: day(3)}, end: {date: day(5)}}, {summary: 'Schon vorbei', start: {dateTime: iso(7200)}, end: {dateTime: iso(3600)}},
+      {summary: 'Videokonferenz', start: {dateTime: iso(-1800)}, end: {dateTime: iso(-5400)}}],
+    'calendar.muell': () => [{summary: 'Restmüll', start: {date: day(0)}, end: {date: day(1)}}, {summary: 'Papier', start: {date: day(2)}, end: {date: day(3)}}],
+  };
+  /** A small picture that changes with every request. */
+  const picture = () => {
+    const w = 320, h = 180, shift = Date.now() / 100 % w, rows = Buffer.alloc((w * 3 + 1) * h), crc = zlib.crc32 || (() => 0);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3, road = Math.abs(x - w / 2) < (y - 70) * .9 && y > 70, car = y > 110 && y < 140 && Math.abs(x - shift) < 26; rows[o] = car ? 200 : road ? 70 : y < 70 ? 90 + y : 50; rows[o + 1] = car ? 60 : road ? 72 : y < 70 ? 130 + y : 95; rows[o + 2] = car ? 50 : road ? 78 : y < 70 ? 180 : 60; }
+    const chunk = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(data.length); c.writeUInt32BE(crc(b) >>> 0); return Buffer.concat([n, b, c]); };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+  };
   const homeassistant = (req, res, path, q, body) => {
     if (req.headers.authorization !== 'Bearer ha-token') return json(res, {message: 'Unauthorized'}, 401);
-    if (path === '/api/config') return json(res, {version: '2026.12.3'});
+    if (path === '/api/config') return json(res, {version: '2026.12.3', time_zone: 'Europe/Berlin'});
     if (path === '/api/states') return json(res, states());
     if (path.startsWith('/api/states/')) { const s = states().find(x => x.entity_id === path.split('/').pop()); return s ? json(res, s) : json(res, {message: 'Entity not found.'}, 404); }
+    if (path.startsWith('/api/calendars/')) return calendars[path.split('/').pop()] ? json(res, calendars[path.split('/').pop()]()) : json(res, {}, 404);
+    if (path === '/api/services/weather/get_forecasts') { const m = JSON.parse(body); return json(res, {changed_states: [], service_response: {[m.entity_id]: {forecast: Array.from({length: m.type === 'hourly' ? 24 : 6}, (_, i) => ({datetime: new Date(Date.now() + i * (m.type === 'hourly' ? 36e5 : 864e5)).toISOString(), condition: ['partlycloudy', 'rainy', 'snowy', 'sunny', 'cloudy', 'lightning-rainy'][i % 6], temperature: 4 - i % 5, ...(m.type === 'hourly' ? {} : {templow: -1 - i % 4}), precipitation_probability: i * 15 % 100}))}}}); }
+    if (path === '/api/camera_proxy/camera.einfahrt') { if (state.camera === 'down') return json(res, {}, 500); res.writeHead(200, {'Content-Type': state.camera === 'html' ? 'image/jpeg' : 'image/png'}); return res.end(state.camera === 'html' ? '<script>alert(1)</script>' : picture()); }
     if (path === '/api/template') { res.writeHead(200, {'Content-Type': 'text/plain'}); return res.end(String(states().filter(s => s.state === 'unavailable').length)); }
     if (path.startsWith('/api/logbook')) return json(res, logbook(q.get('entity')));
     if (path.startsWith('/api/history/period')) return json(res, [Array.from({length: 60}, (_, i) => ({state: String(+(24 + i * 0.06).toFixed(2)), last_changed: iso((60 - i) * 900)}))]);
@@ -171,7 +194,7 @@ exports.start = (port, extra) => {
 
   // ---- Zabbix and Portainer ----
   const zabbix = (req, res, body) => {
-    const r = JSON.parse(body), ok = result => json(res, {jsonrpc: '2.0', result, id: r.id}), fail = data => json(res, {jsonrpc: '2.0', error: {code: -32500, message: 'Application error.', data}, id: r.id});
+    const r = JSON.parse(body || '{}'), ok = result => json(res, {jsonrpc: '2.0', result, id: r.id}), fail = data => json(res, {jsonrpc: '2.0', error: {code: -32500, message: 'Application error.', data}, id: r.id});
     if (r.method === 'apiinfo.version') return req.headers.authorization ? fail('must be called without authorization header.') : ok('8.0.0');
     if (req.headers.authorization !== 'Bearer tok') return fail('Not authorized.');
     const problems = [{eventid: '900', objectid: '1', name: 'Free space is less than 20% on volume /data', severity: '2', clock: String(now() - 1500), acknowledged: '0', suppressed: '0'}, {eventid: '700', objectid: '2', name: 'Disk 2: SMART status is not good', severity: '4', clock: String(now() - 260000), acknowledged: '0', suppressed: '0'}];

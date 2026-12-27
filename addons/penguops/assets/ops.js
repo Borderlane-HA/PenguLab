@@ -4,10 +4,7 @@ const cfg = window.OPS_CONFIG, root = document.querySelector('#penguOps'), dialo
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const lang = window.PenguI18n?.lang || 'de', locale = lang === 'en' ? 'en-GB' : 'de-DE', t = s => window.PenguI18n ? PenguI18n.t(s) : s;
-const num = (v, digits) => Number(v).toLocaleString(locale, {maximumFractionDigits: digits ?? (Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2)});
-const val = (v, unit) => num(v) + (unit ? '\u202f' + unit : '');
-const clock = s => new Date(s * 1000).toLocaleTimeString(locale, {hour: '2-digit', minute: '2-digit'});
-const stamp = s => s ? new Date(s * 1000).toLocaleString(locale, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '—';
+const {num, val, clock, stamp, draw: chart} = window.PenguChart;
 const ago = s => { const d = Math.max(0, Date.now() / 1000 - s); return d < 90 ? 'gerade eben' : d < 5400 ? `seit ${Math.round(d / 60)} Minuten` : d < 129600 ? `seit ${Math.round(d / 3600)} Stunden` : `seit ${Math.round(d / 86400)} Tagen`; };
 const span = s => s < 60 ? `${s} Sekunden` : s < 3600 ? (s === 60 ? '1 Minute' : `${s / 60} Minuten`) : s === 3600 ? '1 Stunde' : `${Math.round(s / 3600)} Stunden`;
 const every = s => s === 60 ? 'jede Minute' : s === 3600 ? 'jede Stunde' : `alle ${span(s)}`;
@@ -197,29 +194,6 @@ function consent(profile) {
 
 // ---- History -------------------------------------------------------------------------------
 const RANGES = {'3h': '3 Stunden', '24h': '24 Stunden', '7d': '7 Tage', '30d': '30 Tage', '1y': '1 Jahr'};
-function scale(points, unit) {
-  let lo = Math.min(...points.map(p => p[2])), hi = Math.max(...points.map(p => p[3]));
-  if (unit === '%' && hi > 50) return [0, 100];
-  if (lo >= 0 && (lo < hi * .5 || hi === lo)) lo = 0; else { const pad = (hi - lo || Math.abs(hi) * .1 || 1) * .15; lo -= pad; }
-  const raw = (hi - lo || 1) / 2, mag = 10 ** Math.floor(Math.log10(raw)), nice = [1, 2, 2.5, 5, 10].find(n => n * mag >= raw) * mag;
-  lo = lo === 0 ? 0 : Math.floor(lo / nice) * nice;
-  const steps = Math.max(1, Math.ceil((hi - lo) / nice - 1e-9)); return [lo, lo + nice * steps];
-}
-function chart(el, s, points, from, to) {
-  const [lo, hi] = scale(points, s.unit), x = v => (v - from) / (to - from) * 100, y = v => 100 - (v - lo) / (hi - lo || 1) * 100;
-  const gaps = points.slice(1).map((p, i) => p[0] - points[i][0]).sort((a, b) => a - b), gap = (gaps[Math.floor(gaps.length / 2)] || 60) * 3.5;
-  let line = '', area = [], run = [];
-  points.forEach((p, i) => { const jump = i && p[0] - points[i - 1][0] > gap; if (jump) { area.push(run); run = []; } line += `${!i || jump ? 'M' : 'L'}${x(p[0]).toFixed(2)} ${y(p[1]).toFixed(2)}`; run.push(p); }); area.push(run);
-  const band = points.some(p => p[3] - p[2] > (hi - lo) * .01) ? area.filter(a => a.length > 1).map(a => 'M' + a.map(p => `${x(p[0]).toFixed(2)} ${y(p[3]).toFixed(2)}`).join('L') + 'L' + [...a].reverse().map(p => `${x(p[0]).toFixed(2)} ${y(p[2]).toFixed(2)}`).join('L') + 'Z').join('') : '';
-  const long = to - from > 172800, label = v => long ? new Date(v * 1000).toLocaleDateString(locale, {day: '2-digit', month: '2-digit'}) : clock(v), mid = (from + to) / 2;
-  el.innerHTML = `<div class="ops-plot" tabindex="0" role="img" aria-label="${esc(t(s.label))}: ${val(points.at(-1)[1], s.unit)}, ${val(Math.min(...points.map(p => p[2])), s.unit)} – ${val(Math.max(...points.map(p => p[3])), s.unit)}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="grid" d="M0 0H100M0 50H100M0 100H100"/>${band ? `<path class="band" d="${band}"/>` : ''}<path class="line" d="${line}"/></svg><span class="tick" style="top:0">${num(hi)}</span><span class="tick" style="top:50%">${num((hi + lo) / 2)}</span><span class="tick" style="top:100%">${num(lo)}</span><i class="cross" hidden></i><i class="dot" hidden></i><div class="tip" hidden></div></div><div class="ops-xaxis"><span>${label(from)}</span><span>${label(mid)}</span><span>${label(to)}</span></div>`;
-  const plot = $('.ops-plot', el), cross = $('.cross', el), dot = $('.dot', el), tip = $('.tip', el); let at = points.length - 1;
-  const mark = i => { at = Math.max(0, Math.min(points.length - 1, i)); const p = points[at], left = x(p[0]); cross.style.left = dot.style.left = left + '%'; dot.style.top = y(p[1]) + '%'; tip.innerHTML = `<strong>${val(p[1], s.unit)}</strong><span>${stamp(p[0])}</span>${p[3] - p[2] > 1e-9 ? `<span>${num(p[2])} – ${num(p[3])}</span>` : ''}`; tip.style.left = left + '%'; tip.style.transform = `translate(${left > 60 ? 'calc(-100% - 10px)' : '10px'},0)`; cross.hidden = dot.hidden = tip.hidden = false; };
-  const hide = () => cross.hidden = dot.hidden = tip.hidden = true;
-  plot.onpointermove = e => { const b = plot.getBoundingClientRect(), v = from + (e.clientX - b.left) / b.width * (to - from); let best = 0; points.forEach((p, i) => { if (Math.abs(p[0] - v) < Math.abs(points[best][0] - v)) best = i; }); mark(best); };
-  plot.onpointerleave = hide; plot.onblur = hide; plot.onfocus = () => { if (plot.matches(':focus-visible')) mark(at); };
-  plot.onkeydown = e => { const d = {ArrowLeft: -1, ArrowRight: 1}[e.key]; if (d) { e.preventDefault(); mark(at + d); } };
-}
 async function verlauf() {
   const el = panel('verlauf'), mine = `${history.service}|${history.range}`;
   if (!$('.ops-history-bar', el)) el.innerHTML = '<div class="ops-history-bar"></div><div class="ops-charts"></div><div class="ops-log"></div>';
@@ -371,11 +345,15 @@ if (input) {
 dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
 safely(async () => {
   await refresh();
+  // Handed over by the dashboard: which service to show, or what to ask.
+  const take = k => { try { const v = sessionStorage.getItem('penguops.' + k); sessionStorage.removeItem('penguops.' + k); return v || ''; } catch { return ''; } };
+  history.service = take('service'); const question = take('ask');
   await open(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'lage');
   if (cfg.admin) {
     await loadSettings();
     if (!settings.settings.timezone) { const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; if (timezone) { await api('settings-save', {timezone}); settings.settings.timezone = timezone; } }
     if (!chat.list.length) await chats();
+    if (question) { const q = JSON.parse(question); await ask(why(q.name, q.message)); }
   }
 })();
 setInterval(() => { if (!document.hidden && report) safely(refresh)(); }, 10000);
