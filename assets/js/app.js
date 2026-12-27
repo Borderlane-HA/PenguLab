@@ -18,6 +18,9 @@
     selected: new Set(),
     selecting: false,
     copies: new Set(),
+    compact: null,
+    gap: 2,
+    placeAt: null,
     appSearch: '',
     appCategory: 'all',
     appView: localStorage.getItem('pengulab-app-view') || 'compact',
@@ -202,6 +205,9 @@
    * Without a saved number the tiles themselves decide, so older layouts need no conversion.
    */
   const pageCols = () => { const edge = pageWidgets().reduce((m,w)=>Math.max(m,(Number(w.x)||0)+(Number(w.w)||0)),0), cols = state.cols ?? currentPage()?.cols; return Math.min(512,Math.max(edge, Number(cols)||120)); };
+  /** Does this page close its gaps by itself? */
+  const isCompact = () => state.compact ?? Boolean(currentPage()?.compact);
+  const layoutRules = () => ({compact:isCompact(),gap:state.gap});
   function applyScale() {
     const grid=$('#dashboardGrid');if(!grid)return;
     grid.style.zoom='';
@@ -223,7 +229,7 @@
   function layoutSnapshot() {
     const out = {};
     for (const w of pageWidgets()) out[w.id] = {x:w.x,y:w.y,w:w.w,h:w.h,config:cloneConfig(w.config)};
-    Object.defineProperty(out,'cols',{value:state.cols});
+    Object.defineProperty(out,'cols',{value:state.cols});Object.defineProperty(out,'compact',{value:state.compact});
     return out;
   }
 
@@ -250,9 +256,13 @@
     if (!isPhoneEditor() && !isCanvasLayout()) migrateRenderedLayoutToCanvas();
     // While editing the number of columns stays, otherwise all tiles would jump when the last one becomes narrower.
     else state.cols = pageCols();
+    startEditing();
     state.editMode = true;
     renderDashboard();
   }
+
+  /** Fixed for the whole session, so that the distances do not change while tiles are moved. */
+  function startEditing(){state.compact=isCompact();state.gap=PenguLayout.usualGap(pageWidgets());}
 
   function migrateRenderedLayoutToCanvas() {
     const grid=$('#dashboardGrid'); if(!grid) return;
@@ -285,7 +295,7 @@
     state.layoutOriginalEngine = null;
     state.layoutDirty = false;
     state.editMode = false;
-    state.cols = null; state.selected.clear(); state.selecting = false;
+    state.cols = null; state.compact = null; state.selected.clear(); state.selecting = false;
     if (renderAfter) renderDashboard();
   }
 
@@ -294,10 +304,10 @@
     if (!state.layoutDirty) { discardLayoutEdit(); return; }
     const button=$('#saveLayoutBtn');if(button){button.disabled=true;button.textContent='Speichert…';}
     try {
-      const d=await api('widgets/layout',{body:{engine:isCanvasLayout()?'canvas8':'legacy24',...(isCanvasLayout()&&!isPhoneEditor()?{dashboard:pageParam(),cols:pageCols()}:{}),widgets:pageWidgets().map(({id,x,y,w,h,config})=>({id,x,y,w,h,config:cloneConfig(config)}))}});
+      const d=await api('widgets/layout',{body:{engine:isCanvasLayout()?'canvas8':'legacy24',...(isCanvasLayout()&&!isPhoneEditor()?{dashboard:pageParam(),cols:pageCols(),compact:isCompact()}:{}),widgets:pageWidgets().map(({id,x,y,w,h,config})=>({id,x,y,w,h,config:cloneConfig(config)}))}});
       if(d.settings)state.boot.settings=d.settings;
       state.boot.widgets=d.widgets;if(d.dashboards)state.boot.dashboards=d.dashboards;
-      state.layoutOriginal=null;state.layoutOriginalEngine=null;state.layoutDirty=false;state.editMode=false;state.cols=null;state.selected.clear();state.selecting=false;state.copies.clear();
+      state.layoutOriginal=null;state.layoutOriginalEngine=null;state.layoutDirty=false;state.editMode=false;state.cols=null;state.compact=null;state.selected.clear();state.selecting=false;state.copies.clear();
       renderDashboard();toast('Dashboard-Layout gespeichert.');
     } catch(e) {
       if(button){button.disabled=false;button.textContent='Speichern';}
@@ -320,9 +330,9 @@
       : `${fullButton}${pages().length>1?'':'<button class="btn" id="managePagesBtn">+ Seite</button>'}<button class="btn" id="editLayoutBtn">Layout bearbeiten</button><button class="btn primary" id="addWidgetBtn">+ Widget</button>`):fullButton;
     const many=pages().length>1,page=currentPage();
     const tabs=many?`<nav class="page-tabs" aria-label="Seiten">${pages().map(p=>`<a href="${attr(pageHash(p))}" class="${p.id===page?.id?'active':''}" ${p.id===page?.id?'aria-current="page"':''} data-page="${attr(p.id)}" data-no-i18n>${esc(p.name)}</a>`).join('')}${isAdmin()&&!state.editMode?`<button type="button" id="managePagesBtn">Seiten bearbeiten</button>`:''}</nav>`:'';
-    const editHint=state.editMode?(isPhoneEditor()?'<span class="edit-mode-pill">Bearbeitungsmodus</span> Kachel halten und vertikal verschieben · App auf App halten = Gruppe · Größe über ↕ ändern.':'<span class="edit-mode-pill">Bearbeitungsmodus</span> Ziehen verschiebt, die Ecke ändert die Größe · Umschalt + Klick wählt mehrere aus · Alt: ohne Magnet · App auf App halten = Gruppe.'):'';
-    appRoot.innerHTML = pageHead('Control Center', title, 'Apps, Services und Homelab-Status an einem Ort.', dashboardActions) + (tabs||state.editMode?`<div class="dashboard-toolbar">${tabs}${state.editMode?`<span class="edit-hint">${editHint}</span>${isPhoneEditor()?'':'<span class="cols-control" role="group" aria-label="Kachelbreite"><span>Kachelbreite</span><button type="button" class="widget-mini-btn" id="colsMore" title="Alle Kacheln schmaler, dafür Platz rechts">−</button><button type="button" class="widget-mini-btn" id="colsLess" title="Alle Kacheln breiter">+</button></span>'}`:''}</div>`:'') +
-    `<div class="dashboard-grid ${isCanvasLayout()?'canvas-layout':''}" id="dashboardGrid" style="${isCanvasLayout()?`--canvas-height:${canvasHeightPx(widgets)}px`:''}">${widgets.length ? widgets.map(widgetShell).join('') : `<div class="empty-dashboard"><h3>Dein Dashboard ist bereit</h3><p>${isAdmin()?'Füge Apps, Statuskarten, RSS oder Add-on-Widgets hinzu.':'Für deinen Benutzer sind noch keine Dashboard-Widgets freigegeben.'}</p>${isAdmin()?'<button class="btn primary" id="emptyAddWidget">+ Erstes Widget</button>':''}</div>`}</div>`;
+    const editHint=state.editMode?(isPhoneEditor()?'<span class="edit-mode-pill">Bearbeitungsmodus</span> Kachel halten und vertikal verschieben · App auf App halten = Gruppe · Größe über ↕ ändern.':'<span class="edit-mode-pill">Bearbeitungsmodus</span> Ziehen verschiebt, Ränder und Ecke ändern die Größe.'+info('Auf eine ähnlich große Kachel ziehen: Die beiden tauschen die Plätze.\nApp auf App halten: Gruppe.\nFreie Fläche anklicken: neue Kachel genau dort.\nUmschalt + Klick oder Rahmen aufziehen: mehrere auswählen.\nAlt gedrückt halten: ohne Magnet.')):'';
+    appRoot.innerHTML = pageHead('Control Center', title, 'Apps, Services und Homelab-Status an einem Ort.', dashboardActions) + (tabs||state.editMode?`<div class="dashboard-toolbar">${tabs}${state.editMode?`<span class="edit-hint">${editHint}</span>${isPhoneEditor()?'':`<button type="button" class="compact-toggle" id="compactBtn" aria-pressed="${isCompact()}" title="Kacheln rücken von selbst nach oben auf, sobald Platz frei wird">Lücken schließen</button><span class="cols-control" role="group" aria-label="Kachelbreite"><span>Kachelbreite</span><button type="button" class="widget-mini-btn" id="colsMore" title="Alle Kacheln schmaler, dafür Platz rechts">−</button><button type="button" class="widget-mini-btn" id="colsLess" title="Alle Kacheln breiter">+</button></span>`}`:''}</div>`:'') +
+    `<div class="dashboard-grid ${isCanvasLayout()?'canvas-layout':''} ${isCompact()?'is-compact':''}" id="dashboardGrid" style="${isCanvasLayout()?`--canvas-height:${canvasHeightPx(widgets)}px`:''}">${widgets.length ? widgets.map(widgetShell).join('') : `<div class="empty-dashboard"><h3>Dein Dashboard ist bereit</h3><p>${isAdmin()?'Füge Apps, Statuskarten, RSS oder Add-on-Widgets hinzu.':'Für deinen Benutzer sind noch keine Dashboard-Widgets freigegeben.'}</p>${isAdmin()?'<button class="btn primary" id="emptyAddWidget">+ Erstes Widget</button>':''}</div>`}</div>`;
 
     $('#editLayoutBtn')?.addEventListener('click', beginLayoutEdit);
     $('#cancelLayoutBtn')?.addEventListener('click', ()=>discardLayoutEdit());
@@ -334,11 +344,12 @@
     $$('[data-page]',appRoot).forEach(a=>a.addEventListener('click',e=>{if(state.editMode&&state.layoutDirty&&!confirm(t('Die Änderungen am Layout sind noch nicht gespeichert. Trotzdem wechseln?')))e.preventDefault();}));
     $('.page-tabs a.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
     applyScale();
+    $('#compactBtn')?.addEventListener('click', toggleCompact);
     $('#colsMore')?.addEventListener('click', ()=>changeCols(1));
     $('#colsLess')?.addEventListener('click', ()=>changeCols(-1));
     $('#selectModeBtn')?.addEventListener('click', e=>{state.selecting=!state.selecting;e.currentTarget.setAttribute('aria-pressed',String(state.selecting));if(!state.selecting)select([]);});
     $('#saveLayoutBtn')?.addEventListener('click', commitLayoutEdit);
-    $('#addWidgetBtn')?.addEventListener('click', openWidgetPicker);
+    $('#addWidgetBtn')?.addEventListener('click', ()=>openWidgetPicker());
     $('#emptyAddWidget')?.addEventListener('click', ()=>isAdmin()&&openWidgetPicker());
     $$('.widget-remove', appRoot).forEach(btn => btn.addEventListener('click', async e => {
       e.stopPropagation(); if (!confirm(t('Widget vom Dashboard entfernen?'))) return;
@@ -392,7 +403,7 @@
     const autoCompactHeadTypes = ['value','camera','weather','heading','homeassistant-entities','automation-entities','integration-summary','clock'];
     const hideHead = autoCompactHeadTypes.includes(widget.type) && (!hasCustomTitle || ['heading','value','camera'].includes(widget.type));
     const head = hideHead ? '' : `<div class="widget-head"><span class="widget-title">${esc(title)}</span></div>`;
-    const controls = isAdmin()?`<div class="widget-editor-controls"><span class="widget-drag-handle" title="Verschieben">⠿</span><div class="widget-menu">${settingsButton}${fontButton}${phoneSizeButton}${pages().length>1?`<button class="widget-mini-btn widget-move" data-id="${attr(widget.id)}" title="Auf andere Seite verschieben">⇢</button>`:''}${widget.type==='app-group'?'':`<button class="widget-mini-btn widget-duplicate" data-id="${attr(widget.id)}" title="Duplizieren">⧉</button>`}<button class="widget-mini-btn widget-geometry" data-id="${attr(widget.id)}" title="Position und Größe">↔</button><button class="widget-mini-btn widget-remove" data-id="${attr(widget.id)}" title="Entfernen">×</button></div></div><span class="widget-resize" title="Größe ändern"></span>`:'';
+    const controls = isAdmin()?`<div class="widget-editor-controls"><span class="widget-drag-handle" title="Verschieben">⠿</span><div class="widget-menu">${settingsButton}${fontButton}${phoneSizeButton}${pages().length>1?`<button class="widget-mini-btn widget-move" data-id="${attr(widget.id)}" title="Auf andere Seite verschieben">⇢</button>`:''}${widget.type==='app-group'?'':`<button class="widget-mini-btn widget-duplicate" data-id="${attr(widget.id)}" title="Duplizieren">⧉</button>`}<button class="widget-mini-btn widget-geometry" data-id="${attr(widget.id)}" title="Größe" aria-haspopup="menu">↔</button><button class="widget-mini-btn widget-remove" data-id="${attr(widget.id)}" title="Entfernen">×</button></div></div>${['n','e','s','w'].map(edge=>`<span class="widget-edge ${edge}" data-edge="${edge}"></span>`).join('')}<span class="widget-resize" title="Größe ändern"></span>`:'';
     return `<section class="widget ${typeClass} ${sizeClass} ${groupSizeClass} ${haSizeClass} mobile-size-${mobileSize} ${hideHead?'widget-no-head':''}" data-widget-id="${attr(widget.id)}" style="--x:${Number(widget.x)||0};--y:${Number(widget.y)||0};--w:${Number(widget.w)||3};--h:${Number(widget.h)||8};--cx:${Number(widget.x)||0};--cy:${Number(widget.y)||0};--cw:${Number(widget.w)||3};--ch:${Number(widget.h)||8};--mobile-order:${mobileOrderOf(widget)};--wfs:${widgetScale(widget)}">
       ${head}
       <div class="widget-body" data-widget-body="${attr(widget.id)}"><div class="widget-loading">Lädt…</div></div>${controls}
@@ -940,23 +951,24 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     const widgets = pageWidgets();
     if (isPhoneEditor()) { enableMobileGridInteractions(grid, widgets); return; }
     grid.addEventListener('pointerdown',ev=>startMarquee(ev,grid));
-    $$('.widget-geometry',grid).forEach(b=>b.onclick=()=>openGeometryModal(widgets.find(w=>w.id===b.dataset.id)));
+    $$('.widget-geometry',grid).forEach(b=>b.onclick=()=>openSizeMenu(b,widgets.find(w=>w.id===b.dataset.id)));
+    grid.addEventListener('click',ev=>{if(ev.target===grid&&!grid._marquee)offerPlace(ev,grid);grid._marquee=false;});
     $$('.widget', grid).forEach(el => {
       const id = el.dataset.widgetId; const widget = widgets.find(w => w.id === id); if (!widget) return;
       el.tabIndex=0;
       el.addEventListener('keydown',e=>{
         if(e.target!==el||state.interactionActive||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
         e.preventDefault();const p={...widget},step=e.shiftKey?4:1;
-        if(state.selected.size>1&&state.selected.has(widget.id)){pushUndo(layoutSnapshot());applyPositionMap(PenguLayout.moveMany([...state.selected],e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0,e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0,positionSnapshot(widgets),canvasCols()),widgets,grid);markLayoutDirty();return;}
+        if(state.selected.size>1&&state.selected.has(widget.id)){pushUndo(layoutSnapshot());applyPositionMap(PenguLayout.moveMany([...state.selected],e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0,e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0,positionSnapshot(widgets),canvasCols(),layoutRules()),widgets,grid);markLayoutDirty();return;}
         p.x=Math.max(0,Math.min(canvasCols(grid)-p.w,p.x+(e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0)));
         p.y=Math.max(0,p.y+(e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0));
-        applyPositionMap(reflowPreview(widget.id,p,positionSnapshot(widgets),widgets,canvasCols(grid)),widgets,grid);markLayoutDirty();
+        pushUndo(layoutSnapshot());applyPositionMap(reflowPreview(widget.id,p,positionSnapshot(widgets),widgets,canvasCols(grid)),widgets,grid);markLayoutDirty();
       });
       // In edit mode the complete tile is a drag target. This is much easier on
       // touch devices than aiming for a tiny drag handle.
       el.addEventListener('pointerdown', ev => {
         if (ev.button !== undefined && ev.button !== 0) return;
-        if (ev.target.closest('.widget-mini-btn,.widget-resize,.widget-drag-handle,input,select,textarea,label')) return;
+        if (ev.target.closest('.widget-mini-btn,.widget-resize,.widget-edge,.widget-drag-handle,input,select,textarea,label')) return;
         if (ev.shiftKey || ev.ctrlKey || ev.metaKey || state.selecting) { ev.preventDefault(); ev.stopPropagation(); select([id], !state.selected.has(id)); return; }
         if (state.selected.size > 1 && state.selected.has(id)) { startGroupMove(ev, grid); return; }
         if (state.selected.size) select([]);
@@ -965,7 +977,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
         startDrag(ev, el, widget, grid);
       });
       $('.widget-drag-handle', el)?.addEventListener('pointerdown', ev => startDrag(ev, el, widget, grid));
-      $('.widget-resize', el)?.addEventListener('pointerdown', ev => startResize(ev, el, widget, grid));
+      $$('.widget-resize,.widget-edge', el).forEach(h => h.addEventListener('pointerdown', ev => startCanvasGesture(ev, el, widget, grid, h.dataset.edge || 'se')));
     });
   }
 
@@ -992,8 +1004,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     const clearTarget=()=>{if(readyTimer)clearTimeout(readyTimer);readyTimer=null;groupTarget=null;groupSince=0;clearGroupDropHighlight(grid);};
     const setTarget=target=>{if(!target){clearTarget();return;}if(groupTarget?.widget?.id===target.widget.id)return;clearTarget();groupTarget=target;groupSince=performance.now();target.el.classList.add('group-drop-target');readyTimer=setTimeout(()=>{if(groupTarget?.widget?.id===target.widget.id)target.el.classList.add('group-drop-ready');},350);};
     const apply=ids=>{ids.forEach((id,index)=>{const w=widgets.find(x=>x.id===id);if(!w)return;w.config={...(w.config||{}),mobile_order:index};const node=grid.querySelector(`[data-widget-id="${CSS.escape(id)}"]`);if(node){node.style.setProperty('--mobile-order',index);node.style.order=String(index);}})};
-    const move=e=>{
-      e.preventDefault?.();
+    let latest=ev;const move=e=>{
+      e.preventDefault?.();latest=e;
       if(widget.type==='app'){
         const target=findAppGroupDropTarget(e.clientX,e.clientY,widget.id,grid);setTarget(target);
         if(target)return;
@@ -1004,7 +1016,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       const next=[...others];next.splice(targetIndex,0,widget.id);
       if(next.join('|')!==current.join('|')){current=next;apply(current);}
     };
-    const up=async()=>{el.classList.remove('dragging');grid.classList.remove('grid-reflowing');el.releasePointerCapture?.(ev.pointerId);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);const target=groupTarget&&performance.now()-groupSince>=320?groupTarget.widget:null;clearTarget();if(target){apply(originalOrder);await applyAppGrouping(widget,target,positionSnapshot(widgets),widgets,grid,dirtyBefore);return;}if(current.join('|')!==originalOrder.join('|'))markLayoutDirty();};
+    const stopScroll=scrollAlong(ev,()=>latest,()=>move(latest));
+    const up=async()=>{stopScroll();el.classList.remove('dragging');grid.classList.remove('grid-reflowing');el.releasePointerCapture?.(ev.pointerId);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);const target=groupTarget&&performance.now()-groupSince>=320?groupTarget.widget:null;clearTarget();if(target){apply(originalOrder);await applyAppGrouping(widget,target,positionSnapshot(widgets),widgets,grid,dirtyBefore);return;}if(current.join('|')!==originalOrder.join('|'))markLayoutDirty();};
     window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up,{once:true});
   }
 
@@ -1015,11 +1028,11 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   function canvasHeightPx(widgets){
     if(!isCanvasLayout()) return 240;
     const bottom=(widgets||[]).reduce((m,w)=>Math.max(m,(Number(w.y)||0)+(Number(w.h)||0)),0);
-    return Math.max(240,bottom*CANVAS_SNAP+16);
+    return Math.max(240,bottom*CANVAS_SNAP+(state.editMode?180:16)); // room to click below the last tile
   }
   function updateCanvasHeight(grid,widgets){if(isCanvasLayout()&&grid)grid.style.setProperty('--canvas-height',`${canvasHeightPx(widgets)}px`);}
   function gridMetrics(grid) {
-    if(isCanvasLayout()) {const {ux,zoom}=state.scale;return {rect:grid.getBoundingClientRect(),gap:0,col:ux*zoom,row:CANVAS_SNAP*zoom,unitY:CANVAS_SNAP*zoom,cols:pageCols()};}
+    if(isCanvasLayout()) {const {ux,zoom}=state.scale;return {scrollY:window.scrollY,rect:grid.getBoundingClientRect(),gap:0,col:ux*zoom,row:CANVAS_SNAP*zoom,unitY:CANVAS_SNAP*zoom,cols:pageCols()};}
     const style = getComputedStyle(grid); const gap = parseFloat(style.columnGap) || 16; const row = parseFloat(style.gridAutoRows) || 9.5; const rect = grid.getBoundingClientRect();
     return { rect, gap, col: (rect.width - gap * (GRID_COLS - 1)) / GRID_COLS, row, unitY: row + gap, cols:GRID_COLS };
   }
@@ -1032,11 +1045,22 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   function pushUndo(snapshot){state.undo.push(snapshot);if(state.undo.length>40)state.undo.shift();const b=$('#undoLayoutBtn');if(b)b.disabled=false;}
   function undoLayout(){
     const last=state.undo.pop();if(!last||!state.editMode)return;
-    if(last.copies){last.copies.forEach(id=>state.copies.delete(id));removeWidgets(last.copies);return;}
-    if(last.cols!=null)state.cols=last.cols;
-    for(const w of pageWidgets()){const p=last[w.id];if(p){Object.assign(w,{x:p.x,y:p.y,w:p.w,h:p.h});w.config=cloneConfig(p.config);}}
-    state.layoutDirty=true;renderDashboard();
+    // A step that added tiles also moved others: both are taken back.
+    const layout=last.copies?last.layout||{}:last;
+    if(layout.cols!=null)state.cols=layout.cols;if(layout.compact!=null)state.compact=layout.compact;
+    for(const w of pageWidgets()){const p=layout[w.id];if(p){Object.assign(w,{x:p.x,y:p.y,w:p.w,h:p.h});w.config=cloneConfig(p.config);}}
+    state.layoutDirty=true;
+    if(last.copies){last.copies.forEach(id=>state.copies.delete(id));removeWidgets(last.copies,false);return;}
+    renderDashboard();
   }
+  /** Moves everything up as far as it goes, if this page is set to do so. */
+  function closeGaps(){
+    if(!isCompact()||!isCanvasLayout()||isPhoneEditor())return false;
+    const widgets=pageWidgets(),next=PenguLayout.settle(Object.values(positionSnapshot(widgets)),{compact:true,gap:state.gap});
+    if(!layoutChangedFrom(next,widgets))return false;
+    for(const w of widgets)w.y=next[w.id].y;state.layoutDirty=true;return true;
+  }
+  function toggleCompact(){pushUndo(layoutSnapshot());state.compact=!isCompact();state.layoutDirty=true;closeGaps();renderDashboard();}
   function changeCols(direction){
     const grid=$('#dashboardGrid'),edge=pageWidgets().reduce((m,w)=>Math.max(m,w.x+w.w),60),now=pageCols(),step=Math.max(4,Math.round(now*.06));
     const next=Math.min(512,Math.max(edge,now+direction*step));
@@ -1062,47 +1086,41 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     $('[data-act=remove]',bar).onclick=()=>{if(confirm(t(ids.length===1?'Widget vom Dashboard entfernen?':`${ids.length} Kacheln vom Dashboard entfernen?`)))removeWidgets(ids);};
     const move=$('[data-act=move]',bar);if(move)move.onclick=()=>window.PenguMenu.open(move,pages().filter(p=>p.id!==currentPage()?.id).map(p=>({label:p.name,raw:true,run:()=>moveToPage(ids,p)})));
   }
-  async function removeWidgets(ids){
-    try{let d;for(const id of ids)d=await api('widgets/delete',{body:{id}});takeWidgets(d.widgets);renderDashboard();}catch(e){toast(e.message,'error');}
+  async function removeWidgets(ids,tighten=true){
+    try{let d;for(const id of ids)d=await api('widgets/delete',{body:{id}});takeWidgets(d.widgets);if(tighten&&state.editMode)closeGaps();renderDashboard();}catch(e){toast(e.message,'error');}
   }
   async function duplicateWidgets(ids){
     try{
-      const d=await api('widgets/duplicate',{body:{ids}});takeWidgets(d.widgets);
+      const layout=layoutSnapshot(),d=await api('widgets/duplicate',{body:{ids}});takeWidgets(d.widgets);
       if(isCanvasLayout()&&!isPhoneEditor()){
         // Each copy lands as close to its original as there is room.
         const widgets=pageWidgets(),placed=widgets.filter(w=>!Object.values(d.created).includes(w.id)).map(w=>({id:w.id,x:w.x,y:w.y,w:w.w,h:w.h}));
         for(const [from,to] of Object.entries(d.created)){const a=widgets.find(w=>w.id===from),b=widgets.find(w=>w.id===to);if(!a||!b)continue;const slot=PenguLayout.nearestSlot({id:b.id,x:a.x,y:a.y+a.h+1,w:b.w,h:b.h},placed,pageCols());Object.assign(b,{x:slot.x,y:slot.y});placed.push(slot);}
-        state.layoutDirty=true;
+        state.layoutDirty=true;closeGaps();
       }
-      const copies=Object.values(d.created);if(state.editMode){copies.forEach(id=>state.copies.add(id));pushUndo({copies});}
+      const copies=Object.values(d.created);if(state.editMode){copies.forEach(id=>state.copies.add(id));pushUndo({copies,layout});}
       state.selected=new Set(copies);renderDashboard();toast(state.selected.size===1?'Kachel dupliziert.':t(`${state.selected.size} Kacheln dupliziert.`));
       const first=$('.widget.selected',appRoot);first?.scrollIntoView({block:'nearest'});
     }catch(e){toast(e.message,'error');}
   }
   /** Drags the whole selection as one block. */
   function startGroupMove(ev,grid){
-    ev.preventDefault();ev.stopPropagation();state.cancelInteraction?.();
-    const before=layoutSnapshot(),widgets=pageWidgets(),base=positionSnapshot(widgets),m=gridMetrics(grid),ids=[...state.selected].filter(id=>base[id]),sx=window.scrollX,sy=window.scrollY;
-    grid._widgetElements=new Map($$('.widget',grid).map(n=>[n.dataset.widgetId,n]));for(const id of ids)grid._widgetElements.get(id)?.classList.add('dragging');
-    grid.classList.add('grid-reflowing');state.interactionActive=true;let latest=ev,frame=0,moved=false;
-    const paint=()=>{frame=0;const dx=(latest.clientX-ev.clientX+window.scrollX-sx)/m.col,dy=(latest.clientY-ev.clientY+window.scrollY-sy)/m.unitY;if(Math.abs(dx)+Math.abs(dy)>.6)moved=true;if(moved)applyPositionMap(PenguLayout.moveMany(ids,dx,dy,base,m.cols),widgets,grid);};
-    const move=e=>{if(e.pointerId!==ev.pointerId)return;e.preventDefault();latest=e;if(!frame)frame=requestAnimationFrame(paint);};
-    const finish=cancel=>{
-      if(frame){cancelAnimationFrame(frame);frame=0;if(!cancel)paint();}
-      for(const [type,fn] of handlers)window.removeEventListener(type,fn);
-      $$('.widget.dragging',grid).forEach(x=>x.classList.remove('dragging'));grid.classList.remove('grid-reflowing');state.interactionActive=false;state.cancelInteraction=null;delete grid._widgetElements;
-      if(cancel)applyPositionMap(base,widgets,grid);else if(layoutChangedFrom(base,widgets)){pushUndo(before);markLayoutDirty();}
-      scheduleFit();
-    };
-    const handlers=[['pointermove',move],['pointerup',e=>{if(e.pointerId===ev.pointerId){latest=e;if(!frame)frame=requestAnimationFrame(paint);finish(false);}}],['pointercancel',()=>finish(true)],['keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);}}]];
-    state.cancelInteraction=()=>finish(true);for(const [type,fn] of handlers)window.addEventListener(type,fn,{passive:false});
+    const start=positionSnapshot(pageWidgets()),ids=[...state.selected].filter(id=>start[id]);
+    const box=ids.reduce((b,id)=>{const w=start[id];return {l:Math.min(b.l,w.x),t:Math.min(b.t,w.y),r:Math.max(b.r,w.x+w.w),b:Math.max(b.b,w.y+w.h)};},{l:1e9,t:1e9,r:0,b:0});
+    const block={id:'*',x:box.l,y:box.t,w:box.r-box.l,h:box.b-box.t},rest={};for(const [id,w] of Object.entries(start))if(!ids.includes(id))rest[id]=w;
+    const refs=PenguLayout.targets(rest,'*'),locks={};
+    gesture(ev,grid,ids,{paint(dx,dy,e,{base,m}){
+      dx=Math.max(-box.l,Math.min(m.cols-box.r,dx));dy=Math.max(-box.t,dy);
+      const snapped=PenguLayout.snap({...block,x:block.x+dx,y:block.y+dy},refs,'',locks,e.altKey),map=PenguLayout.moveMany(ids,snapped.position.x-block.x,snapped.position.y-block.y,base,m.cols,layoutRules());
+      return {map,free:Object.fromEntries(ids.map(id=>[id,{x:base[id].x+dx,y:base[id].y+dy}])),guides:snapped.guides};
+    }});
   }
   /** Drawing a frame on the empty canvas selects everything it touches. */
   function startMarquee(ev,grid){
     if(ev.button!==0||ev.pointerType!=='mouse'||ev.target!==grid)return;
-    ev.preventDefault();const add=ev.shiftKey||ev.ctrlKey||ev.metaKey,start=add?new Set(state.selected):new Set(),box=document.createElement('div');box.className='marquee';document.body.append(box);
+    ev.preventDefault();const add=ev.shiftKey||ev.ctrlKey||ev.metaKey,start=add?new Set(state.selected):new Set(),box=document.createElement('div');box.className='marquee';document.body.append(box);grid._marquee=state.selected.size>0;
     const area=e=>({l:Math.min(ev.clientX,e.clientX),t:Math.min(ev.clientY,e.clientY),r:Math.max(ev.clientX,e.clientX),b:Math.max(ev.clientY,e.clientY)});
-    const move=e=>{const a=area(e);Object.assign(box.style,{left:a.l+'px',top:a.t+'px',width:a.r-a.l+'px',height:a.b-a.t+'px'});const hit=$$('.widget',grid).filter(el=>{const q=el.getBoundingClientRect();return q.left<a.r&&q.right>a.l&&q.top<a.b&&q.bottom>a.t;}).map(el=>el.dataset.widgetId);state.selected=new Set([...start,...hit]);$$('.widget',grid).forEach(el=>el.classList.toggle('selected',state.selected.has(el.dataset.widgetId)));};
+    const move=e=>{const a=area(e);if(a.r-a.l+a.b-a.t>5)grid._marquee=true;Object.assign(box.style,{left:a.l+'px',top:a.t+'px',width:a.r-a.l+'px',height:a.b-a.t+'px'});const hit=$$('.widget',grid).filter(el=>{const q=el.getBoundingClientRect();return q.left<a.r&&q.right>a.l&&q.top<a.b&&q.bottom>a.t;}).map(el=>el.dataset.widgetId);state.selected=new Set([...start,...hit]);$$('.widget',grid).forEach(el=>el.classList.toggle('selected',state.selected.has(el.dataset.widgetId)));};
     const up=()=>{box.remove();window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);showSelection();};
     if(!add){state.selected.clear();showSelection();}
     window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
@@ -1117,12 +1135,13 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   function tidyLayout(){
     const grid=$('#dashboardGrid'),widgets=pageWidgets(),before=layoutSnapshot(),cols=canvasCols(grid);
     const next=PenguLayout.tidy(widgets.map(w=>({id:w.id,type:w.type,x:w.x,y:w.y,w:w.w,h:w.h,minW:canvasMinW(w),minH:canvasMinH(w)})),cols);
-    if(!layoutChangedFrom(next,widgets)){toast('Ist schon aufgeräumt.');return;}
-    pushUndo(before);applyPositionMap(next,widgets,grid);markLayoutDirty();scheduleFit();
+    const result=isCompact()?PenguLayout.settle(widgets.map(w=>({...next[w.id],type:w.type})),{compact:true,gap:state.gap}):next;
+    if(!layoutChangedFrom(result,widgets)){toast('Ist schon aufgeräumt.');return;}
+    pushUndo(before);applyPositionMap(result,widgets,grid);markLayoutDirty();scheduleFit();
   }
   document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&state.editMode&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop')){e.preventDefault();undoLayout();}});
   function markLayoutDirty(){state.layoutDirty=true;const btn=$('#saveLayoutBtn');if(btn)btn.disabled=false;}
-  function positionSnapshot(widgets){const out={};for(const w of widgets||[])out[w.id]={id:w.id,x:w.x,y:w.y,w:w.w,h:w.h};return out;}
+  function positionSnapshot(widgets){const out={};for(const w of widgets||[])out[w.id]={id:w.id,type:w.type,x:w.x,y:w.y,w:w.w,h:w.h};return out;}
   function applyPositionMap(map,widgets,grid){
     let changed=false;
     for(const w of widgets||[]){const p=map[w.id];if(!p||['x','y','w','h'].every(k=>w[k]===p[k]))continue;
@@ -1138,55 +1157,139 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if(w.type==='app-group'){el.classList.toggle('app-group-sm',px<135||py<110);el.classList.toggle('app-group-lg',px>=135&&py>=110&&px>220&&py>150);el.classList.toggle('app-group-md',px>=135&&py>=110&&!(px>220&&py>150));}
     if(['homeassistant-entities','automation-entities'].includes(w.type)){el.classList.toggle('ha-widget-xs',px<150);el.classList.toggle('ha-widget-dense',(w.config?.entity_ids||[]).length>=4||px<280);}
   }
-  function reflowPreview(id,candidate,base,widgets,cols){return PenguLayout.reflow(id,candidate,base,widgets,cols);}
+  function reflowPreview(id,candidate,base,widgets,cols,resize=''){return PenguLayout.reflow(id,candidate,base,widgets,cols,{...layoutRules(),resize});}
   function layoutChangedFrom(base,widgets){return (widgets||[]).some(w=>{const b=base[w.id];return !b||w.x!==b.x||w.y!==b.y||w.w!==b.w||w.h!==b.h;});}
-  function startDrag(ev,el,widget,grid){if(state.selected.size>1&&state.selected.has(widget.id)){startGroupMove(ev,grid);return;}startCanvasGesture(ev,el,widget,grid,false);}
-  function startResize(ev,el,widget,grid){startCanvasGesture(ev,el,widget,grid,true);}
-  function startCanvasGesture(ev,el,widget,grid,resize){
-    if(ev.button!==undefined&&ev.button!==0)return;
-    ev.preventDefault();ev.stopPropagation();state.cancelInteraction?.();
-    const before=layoutSnapshot(),widgets=pageWidgets(),base=positionSnapshot(widgets),m=gridMetrics(grid),original=base[widget.id],dirtyBefore=state.layoutDirty;
-    const refs=PenguLayout.targets(base,widget.id),locks={};
-    const scrollX=window.scrollX,scrollY=window.scrollY;
-    grid._widgetElements=new Map($$('.widget',grid).map(n=>[n.dataset.widgetId,n]));
-    el.focus({preventScroll:true});el.setPointerCapture?.(ev.pointerId);el.classList.add('dragging');grid.classList.add('grid-reflowing');state.interactionActive=true;
-    const overlay=document.createElement('div');overlay.className='layout-guides';grid.append(overlay);
-    let latest=ev,frame=0,lastKey='',target=null,targetSince=0,targetTimer=0;
-    const clearTarget=()=>{clearTimeout(targetTimer);target=null;targetSince=0;clearGroupDropHighlight(grid);};
-    const paint=()=>{
-      frame=0;const e=latest,dx=(e.clientX-ev.clientX+window.scrollX-scrollX)/m.col,dy=(e.clientY-ev.clientY+window.scrollY-scrollY)/m.unitY;
-      const raw=resize?{...original,w:original.w+dx,h:original.h+dy}:{...original,x:original.x+dx,y:original.y+dy};
-      const snapped=PenguLayout.snap(raw,refs,resize,locks,e.altKey),p=snapped.position;
-      if(resize){p.w=Math.max(canvasMinW(widget),Math.min(m.cols-original.x,512,p.w));p.h=Math.max(canvasMinH(widget),Math.min(512,p.h));}
-      p.x=Math.max(0,Math.min(m.cols-p.w,p.x));p.y=Math.max(0,p.y);
-      if(!resize&&widget.type==='app'){
-        // Use original geometry: displaced neighbours must not become moving drop targets.
-        const px=(e.clientX-m.rect.left)/m.col,py=(e.clientY-m.rect.top+window.scrollY-scrollY)/m.unitY;
-        const hit=widgets.find(w=>w.id!==widget.id&&['app','app-group'].includes(w.type)&&px>base[w.id].x+base[w.id].w*.25&&px<base[w.id].x+base[w.id].w*.75&&py>base[w.id].y+base[w.id].h*.25&&py<base[w.id].y+base[w.id].h*.75);
-        if(hit?.id!==target?.id){clearTarget();if(hit){target=hit;targetSince=performance.now();grid._widgetElements.get(hit.id)?.classList.add('group-drop-target');targetTimer=setTimeout(()=>grid._widgetElements?.get(hit.id)?.classList.add('group-drop-ready'),650);}}
-      }
-      const key=[p.x,p.y,p.w,p.h,target?.id||''].join(':');
-      if(key!==lastKey){lastKey=key;applyPositionMap(target?{...base,[widget.id]:p}:reflowPreview(widget.id,p,base,widgets,m.cols),widgets,grid);}
-      overlay.innerHTML=snapped.guides.map(g=>`<span class="layout-guide ${g.axis}" style="${g.axis==='x'?'left':'top'}:${g.line*(g.axis==='x'?state.scale.ux:8)}px"></span>`).join('')+`<span class="layout-measure" style="left:${p.x*state.scale.ux}px;top:${Math.max(0,p.y*8-27)}px">${Math.round(p.w*state.scale.ux)} × ${p.h*8} px${snapped.guides.some(g=>g.label)?' · '+esc(snapped.guides.find(g=>g.label).label):''}${target?' · Halten für Gruppe':''}</span>`;
+  function startDrag(ev,el,widget,grid){if(state.selected.size>1&&state.selected.has(widget.id)){startGroupMove(ev,grid);return;}startCanvasGesture(ev,el,widget,grid,'');}
+  /** Near the upper or lower edge the page scrolls along, but only in the direction the tile was pulled. */
+  function scrollAlong(ev,latest,scrolled){
+    let id=0;const tick=()=>{
+      const top=($('.topbar')?.getBoundingClientRect().bottom||0)+56,bottom=innerHeight-56,y=latest().clientY,v=y<top&&y<ev.clientY-8?y-top:y>bottom&&y>ev.clientY+8?y-bottom:0;
+      if(v){const old=window.scrollY;window.scrollBy(0,Math.max(-20,Math.min(20,v/3)));if(window.scrollY!==old)scrolled();}
+      id=requestAnimationFrame(tick);
     };
-    const move=e=>{if(e.pointerId!==ev.pointerId)return;e.preventDefault();latest=e;if(!frame)frame=requestAnimationFrame(paint);};
-    const finish=async(cancel=false)=>{
-      if(frame){cancelAnimationFrame(frame);frame=0;if(!cancel)paint();}
-      const group=!cancel&&target&&performance.now()-targetSince>=650?target:null;
-      clearTarget();overlay.remove();window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancelHandler);window.removeEventListener('keydown',escape);
-      el.releasePointerCapture?.(ev.pointerId);el.classList.remove('dragging');grid.classList.remove('grid-reflowing');state.interactionActive=false;state.cancelInteraction=null;scheduleFit();
-      if(cancel){applyPositionMap(base,widgets,grid);state.layoutDirty=dirtyBefore;}
-      else if(group){await applyAppGrouping(widget,group,base,widgets,grid,dirtyBefore);}
-      else { // A short hover must still resolve collisions before saving.
-        applyPositionMap(reflowPreview(widget.id,{x:widget.x,y:widget.y,w:widget.w,h:widget.h},base,widgets,m.cols),widgets,grid);
-        if(layoutChangedFrom(base,widgets)){pushUndo(before);markLayoutDirty();}
-      }
+    id=requestAnimationFrame(tick);return ()=>cancelAnimationFrame(id);
+  }
+  /**
+   * What both ways of moving share: the pointer, scrolling at the edges of the window, the outline of the
+   * place where a tile will land, Escape and clean-up. `paint(dx,dy,event)` returns the new positions and
+   * how far the moving tiles are away from them on the screen.
+   */
+  function gesture(ev,grid,ids,{paint,drop,cancelled}){
+    ev.preventDefault();ev.stopPropagation();state.cancelInteraction?.();
+    const widgets=pageWidgets(),base=positionSnapshot(widgets),m=gridMetrics(grid),before=layoutSnapshot(),dirtyBefore=state.layoutDirty,sx=window.scrollX,sy=window.scrollY,{ux}=state.scale;
+    grid._widgetElements=new Map($$('.widget',grid).map(n=>[n.dataset.widgetId,n]));
+    const els=ids.map(id=>grid._widgetElements.get(id)).filter(Boolean),overlay=document.createElement('div'),slots=ids.map(()=>{const s=document.createElement('div');s.className='drop-slot';s.hidden=true;return s;});
+    overlay.className='layout-guides';grid.append(...slots,overlay);els.forEach(e=>e.classList.add('dragging'));grid.classList.add('grid-reflowing');state.interactionActive=true;
+    let latest=ev,frame=0,moved=false,last='';
+    const render=()=>{
+      frame=0;const px=latest.clientX-ev.clientX+window.scrollX-sx,py=latest.clientY-ev.clientY+window.scrollY-sy;
+      if(!moved&&Math.abs(px)+Math.abs(py)<4)return;moved=true;
+      const r=paint(px/m.col,py/m.unitY,latest,{base,widgets,m});if(!r)return;
+      const key=JSON.stringify(Object.values(r.map).map(p=>[p.x,p.y,p.w,p.h]));if(key!==last){last=key;applyPositionMap(r.map,widgets,grid);}
+      ids.forEach((id,i)=>{const p=r.map[id],s=slots[i],free=r.free?.[id];s.hidden=!free;if(!free){els[i].style.transform='';return;}Object.assign(s.style,{left:p.x*ux+'px',top:p.y*8+'px',width:p.w*ux+'px',height:p.h*8+'px'});els[i].style.transform=`translate(${((free.x-p.x)*ux).toFixed(1)}px,${((free.y-p.y)*8).toFixed(1)}px)`;});
+      overlay.innerHTML=(r.guides||[]).map(g=>`<span class="layout-guide ${g.axis}" style="${g.axis==='x'?'left':'top'}:${g.line*(g.axis==='x'?ux:8)}px"></span>`).join('')+(r.note?`<span class="layout-measure" style="left:${r.at.x*ux}px;top:${Math.max(0,r.at.y*8-27)}px">${esc(r.note)}</span>`:'');
+    };
+    const queue=()=>{if(!frame)frame=requestAnimationFrame(render);};
+    const stopScroll=scrollAlong(ev,()=>latest,queue);
+    const finish=async cancel=>{
+      if(frame){cancelAnimationFrame(frame);frame=0;if(!cancel)render();}
+      stopScroll();for(const [type,fn] of handlers)window.removeEventListener(type,fn);
+      overlay.remove();slots.forEach(s=>s.remove());for(const e of els){e.classList.remove('dragging');if(e.style.transform){e.classList.add('landing');e.style.transform='';setTimeout(()=>e.classList.remove('landing'),200);}}
+      grid.classList.remove('grid-reflowing');state.interactionActive=false;state.cancelInteraction=null;scheduleFit();
+      if(cancel){applyPositionMap(base,widgets,grid);state.layoutDirty=dirtyBefore;cancelled?.();}
+      else if(!(await drop?.({base,widgets,dirtyBefore}))&&layoutChangedFrom(base,widgets)){pushUndo(before);markLayoutDirty();}
       delete grid._widgetElements;
     };
-    const up=e=>{if(e.pointerId!==ev.pointerId)return;latest=e;if(!frame)frame=requestAnimationFrame(paint);finish(false);};
-    const cancelHandler=()=>finish(true),escape=e=>{if(e.key==='Escape'){e.preventDefault();finish(true);}};
-    state.cancelInteraction=cancelHandler;
-    window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancelHandler);window.addEventListener('keydown',escape);
+    const handlers=[['pointermove',e=>{if(e.pointerId!==ev.pointerId)return;e.preventDefault();latest=e;queue();}],['pointerup',e=>{if(e.pointerId!==ev.pointerId)return;latest=e;queue();finish(false);}],['pointercancel',()=>finish(true)],['keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(true);}}]];
+    state.cancelInteraction=()=>finish(true);for(const [type,fn] of handlers)window.addEventListener(type,fn,{passive:false});
+  }
+  function startCanvasGesture(ev,el,widget,grid,edges){
+    if(ev.button!==undefined&&ev.button!==0)return;
+    const start=positionSnapshot(pageWidgets()),own=start[widget.id],refs=PenguLayout.targets(start,widget.id),locks={},minW=canvasMinW(widget),minH=canvasMinH(widget),isApp=widget.type==='app';
+    let target=null,since=0,timer=0;
+    const clearTarget=()=>{clearTimeout(timer);target=null;since=0;clearGroupDropHighlight(grid);};
+    el.focus({preventScroll:true});el.setPointerCapture?.(ev.pointerId);
+    const inside=(w,x,y)=>x>w.x+w.w*.25&&x<w.x+w.w*.75&&y>w.y+w.h*.25&&y<w.y+w.h*.75;
+    gesture(ev,grid,[widget.id],{
+      paint(dx,dy,e,{base,widgets,m}){
+        const raw={...own};
+        if(!edges){raw.x+=dx;raw.y+=dy;}
+        else{
+          if(edges.includes('e'))raw.w+=dx;if(edges.includes('s'))raw.h+=dy;
+          if(edges.includes('w')){const d=Math.max(-own.x,Math.min(own.w-minW,dx));raw.x+=d;raw.w-=d;}
+          if(edges.includes('n')){const d=Math.max(-own.y,Math.min(own.h-minH,dy));raw.y+=d;raw.h-=d;}
+        }
+        const snapped=PenguLayout.snap(raw,refs,edges,locks,e.altKey),p=snapped.position,size=()=>`${Math.round(p.w*state.scale.ux)} × ${p.h*8} px`,label=snapped.guides.find(g=>g.label)?.label;
+        if(edges){
+          const right=p.x+p.w,low=p.y+p.h;
+          p.w=Math.max(minW,Math.min(edges.includes('w')?right:m.cols-own.x,512,p.w));p.h=Math.max(minH,Math.min(512,p.h));
+          if(edges.includes('w'))p.x=right-p.w;if(edges.includes('n'))p.y=low-p.h;
+          const map=reflowPreview(widget.id,p,base,widgets,m.cols,edges);
+          return {map,guides:snapped.guides,at:map[widget.id],note:size()+(label?' · '+t(label):'')};
+        }
+        p.x=Math.max(0,Math.min(m.cols-p.w,p.x));p.y=Math.max(0,p.y);
+        const free={x:Math.max(-2,Math.min(m.cols-own.w+2,raw.x)),y:Math.max(-2,raw.y)};
+        // The original places decide: tiles that made room must not become moving targets.
+        const px=(e.clientX-m.rect.left)/m.col,py=(e.clientY-m.rect.top+window.scrollY-m.scrollY)/m.unitY,hit=widgets.find(w=>w.id!==widget.id&&w.type!=='heading'&&inside(base[w.id],px,py));
+        const group=isApp&&hit&&['app','app-group'].includes(hit.type)?hit:null;
+        const swap=hit&&PenguLayout.similar(own,base[hit.id])&&base[hit.id].w>=minW&&base[hit.id].h>=minH&&own.w>=canvasMinW(hit)?hit:null;
+        if(group?.id!==target?.id){clearTarget();if(group){target=group;since=performance.now();const node=grid._widgetElements.get(group.id);node?.classList.add('group-drop-target');timer=setTimeout(()=>node?.classList.add('group-drop-ready'),650);}}
+        // Over an app the others wait: holding makes a group, letting go swaps.
+        if(group)return {map:{...base,[widget.id]:{...own,x:Math.round(free.x<0?0:Math.min(m.cols-own.w,free.x)),y:Math.max(0,Math.round(free.y))}},guides:[],at:{x:Math.max(0,free.x),y:free.y},note:t(swap?'Loslassen: tauschen · Halten: Gruppe':'Halten für Gruppe')};
+        if(swap){const map=PenguLayout.exchange(widget.id,swap.id,base,widgets,m.cols,layoutRules());return {map,free:{[widget.id]:free},guides:[],at:{x:Math.max(0,free.x),y:free.y},note:t('Plätze tauschen')};}
+        const map=reflowPreview(widget.id,p,base,widgets,m.cols);
+        return {map,free:{[widget.id]:free},guides:map[widget.id].y===p.y?snapped.guides:snapped.guides.filter(g=>g.axis==='x'),at:{x:Math.max(0,free.x),y:free.y},note:size()+(label?' · '+t(label):'')};
+      },
+      async drop({base,widgets,dirtyBefore}){
+        const over=target,held=over&&performance.now()-since>=650;clearTarget();el.releasePointerCapture?.(ev.pointerId);
+        if(held){await applyAppGrouping(widget,over,base,widgets,grid,dirtyBefore);return true;}
+        if(over){
+          const cols=pageCols(),swap=PenguLayout.similar(own,base[over.id])&&base[over.id].w>=minW;
+          applyPositionMap(swap?PenguLayout.exchange(widget.id,over.id,base,widgets,cols,layoutRules()):reflowPreview(widget.id,{x:widget.x,y:widget.y},base,widgets,cols),widgets,grid);
+        }
+      },
+      cancelled:clearTarget,
+    });
+  }
+  /** A click on an empty spot offers a new tile right there. */
+  function offerPlace(ev,grid){
+    $('.place-here')?.remove();if(state.selected.size)return;
+    const m=gridMetrics(grid),{ux}=state.scale,point={x:Math.max(0,Math.min(m.cols-11,(ev.clientX-m.rect.left)/m.col)),y:Math.max(0,(ev.clientY-m.rect.top)/m.unitY)};
+    const button=document.createElement('button');button.type='button';button.className='btn small primary place-here';button.textContent='+ Kachel hier';
+    Object.assign(button.style,{left:point.x*ux+'px',top:point.y*8+'px'});grid.append(button);button.focus({preventScroll:true});
+    const at=PenguLayout.anchor({x:Math.round(point.x),y:Math.round(point.y)},positionSnapshot(pageWidgets()));
+    button.onclick=e=>{e.stopPropagation();button.remove();openWidgetPicker(at);};
+    const away=e=>{if(e.type==='keydown'?e.key!=='Escape':e.target===button)return;button.remove();document.removeEventListener('pointerdown',away,true);document.removeEventListener('keydown',away,true);};
+    document.addEventListener('pointerdown',away,true);document.addEventListener('keydown',away,true);
+  }
+  /** Shows where a new tile went. While editing it takes the chosen spot and belongs to this session. */
+  function settleNew(known,layout){
+    const fresh=pageWidgets().filter(w=>!known.has(w.id)),at=state.placeAt;state.placeAt=null;if(!fresh.length)return;
+    if(state.editMode&&isCanvasLayout()&&!isPhoneEditor()){
+      const w=fresh[0],cols=pageCols();
+      if(at)Object.assign(w,{x:Math.max(0,Math.min(cols-w.w,at.x)),y:at.y});
+      const map=reflowPreview(w.id,{},positionSnapshot(pageWidgets()),pageWidgets(),cols);for(const x of pageWidgets())Object.assign(x,{x:map[x.id].x,y:map[x.id].y});
+      fresh.forEach(x=>state.copies.add(x.id));pushUndo({copies:fresh.map(x=>x.id),layout});state.layoutDirty=true;
+    }
+    return fresh[0].id;
+  }
+  function showNew(id){
+    const el=id&&$(`.widget[data-widget-id="${CSS.escape(id)}"]`,appRoot);if(!el)return;
+    const r=el.getBoundingClientRect();if(r.top<70||r.bottom>innerHeight)el.scrollIntoView({block:'center'});
+    el.classList.add('just-added');setTimeout(()=>el.classList.remove('just-added'),1600);
+  }
+
+  // Sizes in grid steps: small, medium, large. Medium is what a new tile of this kind gets, or close to it.
+  const TILE_SIZES={app:[[14,10],[17,12],[24,16]],'app-group':[[14,12],[18,16],[26,20]],value:[[18,11],[24,14],[36,20]],clock:[[24,11],[32,14],[48,20]],weather:[[30,16],[44,22],[66,26]],camera:[[32,20],[44,28],[70,44]],calendar:[[30,20],[38,30],[50,42]],'homeassistant-entities':[[20,10],[40,14],[60,22]],'automation-entities':[[20,10],[40,14],[60,22]],default:[[36,18],[46,26],[66,36]]};
+  function openSizeMenu(button,widget){
+    const cols=pageCols(),grid=$('#dashboardGrid'),set=(size,edges='se')=>()=>{
+      const p={x:widget.x,y:widget.y,...size};p.w=Math.min(cols,Math.max(canvasMinW(widget),p.w));p.x=Math.max(0,Math.min(cols-p.w,p.x));
+      const before=layoutSnapshot(),base=positionSnapshot(pageWidgets()),map=reflowPreview(widget.id,p,base,pageWidgets(),cols,edges);
+      if(!layoutChangedFrom(map,pageWidgets()))return;
+      pushUndo(before);applyPositionMap(map,pageWidgets(),grid);markLayoutDirty();scheduleFit();
+    };
+    const sizes=widget.type==='heading'?[]:TILE_SIZES[widget.type]||TILE_SIZES.default;
+    window.PenguMenu.open(button,[...sizes.map(([w,h],i)=>({label:['Klein','Mittel','Groß'][i],run:set({w,h})})),{label:'Volle Breite',run:set({x:0,w:cols,h:widget.h},'')},{label:'Position und Größe…',run:()=>openGeometryModal(widget)}]);
   }
   function openGeometryModal(widget){
     showModal('Position und Größe',t(`In Schritten des Rasters. Die Seite ist ${pageCols()} Schritte breit.`),`<div class="form-grid">${[['x','Links'],['y','Oben'],['w','Breite'],['h','Höhe']].map(([k,label])=>`<div class="field-row"><label>${label}</label><input id="geometry-${k}" type="number" min="0" step="1" value="${widget[k]}"></div>`).join('')}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="applyGeometry">Übernehmen</button>`,modal=>{
@@ -1213,7 +1316,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if(apps.length<2){toast('Für eine neue Gruppe werden mindestens zwei noch nicht gruppierte Apps benötigt.','error');return;}
     const rows=apps.map(app=>`<label class="group-app-pick"><input type="checkbox" data-group-pick="${attr(app.id)}"><span>${groupMiniIcon(app)}</span><span><strong>${esc(app.name)}</strong><small>${esc(app.category||hostOf(app.url))}</small></span></label>`).join('');
     showModal('App-Gruppe erstellen','Wähle mindestens zwei Apps. Bereits gruppierte Apps werden nicht doppelt angeboten.',`<div class="field-row"><label>Name${info('Leer lassen: PenguLab nimmt die gemeinsame Kategorie der Apps.','Netzwerk')}</label><input id="groupName" ></div><div class="app-group-pick-list">${rows}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="createAppGroup">Gruppe erstellen</button>`,modal=>{
-      $('#createAppGroup',modal).onclick=async()=>{const ids=$$('[data-group-pick]',modal).filter(x=>x.checked).map(x=>x.dataset.groupPick);if(ids.length<2){toast('Wähle mindestens zwei Apps.','error');return;}try{const d=await api('widgets/group',{body:{action:'create_from_apps',dashboard:pageParam(),app_ids:ids,title:$('#groupName',modal).value.trim()}});takeWidgets(d.widgets);closeModal();renderDashboard();toast('App-Gruppe erstellt.');}catch(e){toast(e.message,'error')}};
+      $('#createAppGroup',modal).onclick=async()=>{const ids=$$('[data-group-pick]',modal).filter(x=>x.checked).map(x=>x.dataset.groupPick);if(ids.length<2){toast('Wähle mindestens zwei Apps.','error');return;}try{const known=new Set(pageWidgets().map(w=>w.id)),layout=layoutSnapshot(),d=await api('widgets/group',{body:{action:'create_from_apps',dashboard:pageParam(),app_ids:ids,title:$('#groupName',modal).value.trim()}});takeWidgets(d.widgets);const added=settleNew(known,layout);closeModal();renderDashboard();showNew(added);toast('App-Gruppe erstellt.');}catch(e){toast(e.message,'error')}};
     });
   }
 
@@ -1257,7 +1360,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if(dirtyBefore){await commitLayoutEdit();if(state.editMode)return;}
     try{
       const body=targetWidget.type==='app-group'?{action:'add_widget',source_widget_id:sourceWidget.id,group_widget_id:targetWidget.id}:{action:'create_from_widgets',source_widget_id:sourceWidget.id,target_widget_id:targetWidget.id};
-      const d=await api('widgets/group',{body});takeWidgets(d.widgets);state.cols=isPhoneEditor()?null:pageCols();state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(targetWidget.type==='app-group'?'App zur Gruppe hinzugefügt.':'App-Gruppe erstellt.');
+      const d=await api('widgets/group',{body});takeWidgets(d.widgets);state.cols=isPhoneEditor()?null:pageCols();startEditing();state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];closeGaps();renderDashboard();toast(targetWidget.type==='app-group'?'App zur Gruppe hinzugefügt.':'App-Gruppe erstellt.');
     }catch(e){renderDashboard();toast(e.message,'error')}
   }
 
@@ -1271,7 +1374,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
           // Older dashboards still use the coarse grid, in which positions belong to one page only.
           if(!isCanvasLayout()&&!isPhoneEditor()&&state.view==='dashboard'){beginLayoutEdit();state.layoutDirty=true;await commitLayoutEdit();}
           const first=$('#firstPageName',modal)?.value.trim();if(first&&first!==pages()[0].name)await api('dashboards/save',{body:{id:pages()[0].id,name:first,admin_only:pages()[0].admin_only}});
-          const from=template?.value||'',extra=from==='copy'?{cols:pageCols(),widgets:pageWidgets().map(({type,title,config,x,y,w,h})=>({type,title,config,x,y,w,h}))}:from?{cols:tiles.TEMPLATE_COLS,widgets:await tiles.buildTemplate(from)}:{};
+          const from=template?.value||'',extra=from==='copy'?{cols:pageCols(),compact:isCompact(),widgets:pageWidgets().map(({type,title,config,x,y,w,h})=>({type,title,config,x,y,w,h}))}:from?{cols:tiles.TEMPLATE_COLS,widgets:await tiles.buildTemplate(from)}:{};
           const d=await api('dashboards/save',{body:{id:page?.id,name:$('#pageName',modal).value,admin_only:$('#pageAdmin',modal).checked,...extra}});
           state.boot.dashboards=d.dashboards;if(d.widgets)state.boot.widgets=d.widgets;closeModal();
           const target=pageHash(d.dashboards.find(p=>p.id===d.id));if(!page&&location.hash!==target)location.hash=target;else renderDashboard();
@@ -1323,7 +1426,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     ids=[].concat(ids);
     // Unsaved positions belong to the current page and would be lost otherwise.
     if(state.layoutDirty){await commitLayoutEdit();if(state.editMode)return;}
-    try{let d;for(const id of ids)d=await api('widgets/move',{body:{id,dashboard:page.id}});state.boot.widgets=d.widgets;state.cols=isPhoneEditor()?null:pageCols();state.selected.clear();state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(t(`Verschoben nach „${page.name}“.`));}
+    try{let d;for(const id of ids)d=await api('widgets/move',{body:{id,dashboard:page.id}});state.boot.widgets=d.widgets;state.cols=isPhoneEditor()?null:pageCols();startEditing();state.selected.clear();state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];closeGaps();renderDashboard();toast(t(`Verschoben nach „${page.name}“.`));}
     catch(e){toast(e.message,'error');}
   }
 
@@ -1359,7 +1462,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     });
   }
 
-  function openWidgetPicker() {
+  function openWidgetPicker(at=null) {
+    state.placeAt=at;
     const integrations = state.boot.integrations || []; const apps = state.boot.apps || []; const catalog = state.boot.widgetCatalog || [];
     const installedTypes = new Set(catalog.map(c=>c.type)); const usedApps=groupedAppIds(); const freeApps=apps.filter(a=>!usedApps.has(String(a.id)));
     const cards = [
@@ -1381,7 +1485,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
 
   function configureWidgetChoice(key) {
     closeModal();
-    if (key === 'clock' || key === 'ipmanager-summary' || key === 'penguops-health') { createWidget({type:key,w:(key==='clock'?3:4)*2,h:2*GRID_SCALE}); return; }
+    if (key === 'clock' || key === 'ipmanager-summary' || key === 'penguops-health') { createWidget({type:key,w:(key==='clock'?3:4)*2,h:2*GRID_SCALE,...(key==='clock'?{units:{w:32,h:14}}:{})}); return; }
     if (key.startsWith('integration:')) {
       const id=key.split(':')[1];const integration=(state.boot.integrations||[]).find(i=>i.id===id);if(['homeassistant','iobroker','nodered'].includes(integration?.type)){openHomeAssistantWidgetModal(id);return;}const catalog=(state.boot.widgetCatalog||[]).find(c=>c.type==='integration-summary'&&c.integrationType===integration?.type);const size=catalog?.defaultSize||[4,2];createWidget({type:'integration-summary',title:integration?.name||'',config:{integration_id:id},w:size[0]*2,h:size[1]*GRID_SCALE});return;
     }
@@ -1419,7 +1523,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
         const oldW=Math.max(1,Number(payload.w)||6),oldH=Math.max(1,Number(payload.h)||8);
         payload={...payload,config:{...(payload.config||{}),layout_engine:'canvas8'},w:Math.max(canvasMinW(payload),Math.round(oldW*7)),h:payload.type==='heading'?5:Math.max(canvasMinH(payload),Math.round(oldH*3.2))};
       }
-      const d=await api('widgets/create',{body:payload});takeWidgets(d.widgets);if(state.view==='dashboard')renderDashboard();else render();toast('Widget hinzugefügt.');
+      const known=new Set(pageWidgets().map(w=>w.id)),layout=layoutSnapshot(),d=await api('widgets/create',{body:payload});takeWidgets(d.widgets);const added=settleNew(known,layout);if(state.view==='dashboard')renderDashboard();else render();showNew(added);toast('Widget hinzugefügt.');
     }catch(e){toast(e.message,'error')}
   }
 

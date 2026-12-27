@@ -73,6 +73,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     }
     await page.setViewportSize({width: 1600, height: 1000}); await wait(300);
 
+    let boot;
     // ---- Editing: several at once
     const at = async key => { const w = (await api('bootstrap')).widgets.find(n => n.id === t[key]); return [w.x, w.y, w.w, w.h]; }, n = await page.locator('.widget').count(), before = await at('value'), tiles = c => page.waitForFunction(c => document.querySelectorAll('.widget').length === c, c);
     const mid = async key => { const r = await tile(key).boundingBox(); return [r.x + r.width / 2, r.y + 40]; }, pick = async () => { await page.keyboard.down('Shift'); for (const key of ['value', 'sensor']) await page.mouse.click(...await mid(key)); await page.keyboard.up('Shift'); assert.match(await page.locator('.selection-bar').innerText(), /2 ausgewählt/); };
@@ -84,9 +85,27 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     // The width of the page is saved with it.
     await page.click('#editLayoutBtn'); const wide = (await tile('pve').boundingBox()).width; await page.click('#colsMore'); await wait(200); assert.ok((await tile('pve').boundingBox()).width < wide); await page.click('#saveLayoutBtn'); await page.waitForSelector('#editLayoutBtn'); assert.ok((await api('bootstrap')).dashboards[0].cols > 148);
 
+    // ---- Arranging: swap, pull an edge, close gaps, a new tile exactly here
+    const spot = key => tile(key).evaluate(e => ['--cx', '--cy', '--cw', '--ch'].map(k => +e.style.getPropertyValue(k))), centre = async key => { const r = await tile(key).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    const drag = async (from, to, look) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, {steps: 5}); await page.mouse.move(...to, {steps: 5}); await wait(120); await look?.(); await page.mouse.up(); await wait(250); };
+    const start = {}; await page.click('#editLayoutBtn'); await page.evaluate(() => scrollTo(0, 0)); for (const key in t) start[key] = await spot(key);
+    await tile('value').scrollIntoViewIfNeeded(); await drag(await centre('value'), await centre('sensor'), async () => { assert.equal(await page.locator('.layout-measure').innerText(), 'Plätze tauschen'); assert.ok(await page.locator('.drop-slot').isVisible()); });
+    assert.deepEqual([await spot('value'), await spot('sensor')], [start.sensor, start.value]); assert.equal(await page.locator('.drop-slot').count(), 0); for (const key of ['compare', 'pve', 'camera']) assert.deepEqual(await spot(key), start[key], 'nobody else moves');
+    await page.keyboard.press('Control+z'); await wait(300); for (const key in t) assert.deepEqual(await spot(key), start[key], 'undone');
+    await page.evaluate(() => scrollTo(0, 0)); let edge = await tile('mixed').boundingBox(); await drag([edge.x + 1, edge.y + edge.height / 2], [edge.x + 81, edge.y + edge.height / 2]); const pulled = await spot('mixed'); assert.ok(pulled[0] > start.mixed[0]); assert.equal(pulled[0] + pulled[2], start.mixed[0] + start.mixed[2], 'the opposite edge stays'); assert.deepEqual(pulled.slice(1, 2).concat(pulled[3]), [start.mixed[1], start.mixed[3]]); await page.keyboard.press('Control+z'); await wait(300);
+    // Every tile rests on the one above it, and stays there after saving and loading.
+    await page.click('#compactBtn'); await wait(250); assert.equal(await page.locator('#compactBtn').getAttribute('aria-pressed'), 'true'); const stacked = {}; for (const key in t) stacked[key] = await spot(key); assert.ok(stacked.value[1] < start.value[1], 'moved up');
+    await page.click('#saveLayoutBtn'); await page.waitForSelector('#editLayoutBtn'); await page.reload(); await page.waitForSelector('.dashboard-grid.is-compact .widget'); for (const key in t) assert.deepEqual(await spot(key), stacked[key]); assert.equal((await api('bootstrap')).dashboards[0].compact, true);
+    await page.click('#editLayoutBtn'); await page.click('#compactBtn'); await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await wait(300);
+    const area = await page.locator('#dashboardGrid').boundingBox(); await page.mouse.click(area.x + 40, area.y + area.height - 30); await page.click('.place-here'); await page.click('[data-widget-choice=clock]'); await tiles(n + 1); const fresh = page.locator('.widget-type-clock'), where = await fresh.boundingBox(); assert.ok(where.x - area.x < 3 && where.y + where.height > area.y + area.height - 200, 'where it was clicked');
+    // The page scrolls along while a tile is pulled to its edge; Escape puts everything back.
+    const bottom = await page.evaluate(() => scrollY); assert.ok(bottom > 0); const c = await fresh.boundingBox(); await page.mouse.move(c.x + 60, c.y + 40); await page.mouse.down(); await page.mouse.move(c.x + 60, 80, {steps: 6}); await wait(900); assert.ok(await page.evaluate(() => scrollY) < bottom, 'scrolled up'); await page.keyboard.press('Escape'); await page.mouse.up();
+    await page.evaluate(() => scrollTo(0, 0)); await tile('pve').hover(); await tile('pve').locator('.widget-geometry').click(); await page.locator('.menu-popover button', {hasText: 'Volle Breite'}).click(); await wait(250); assert.equal((await spot('pve'))[0], 0); assert.ok((await spot('pve'))[2] >= 148);
+    await page.click('#cancelLayoutBtn'); await wait(600); for (const key in t) assert.deepEqual(await spot(key), stacked[key], 'cancelled'); boot = await api('bootstrap'); assert.equal(boot.widgets.length, n, 'the new tile is gone again');
+
     // ---- Page from a template
     await page.click('#managePagesBtn'); await page.selectOption('#pageTemplate', 'server'); assert.equal(await page.inputValue('#pageName'), 'Server'); await page.locator('.modal .btn.primary').last().click(); await page.waitForSelector('.page-tabs a.active:has-text("Server")');
-    let boot = await api('bootstrap'); const made = boot.widgets.filter(w => w.dashboard_id === boot.dashboards[1].id); assert.ok(made.length >= 8); assert.ok(made.some(w => w.type === 'penguops-health'));
+    boot = await api('bootstrap'); const made = boot.widgets.filter(w => w.dashboard_id === boot.dashboards[1].id); assert.ok(made.length >= 8); assert.ok(made.some(w => w.type === 'penguops-health'));
     for (const p of made) for (const q of made) assert.ok(p.id === q.id || p.x >= q.x + q.w || q.x >= p.x + p.w || p.y >= q.y + q.h || q.y >= p.y + p.h, 'template without overlaps');
 
     // ---- Permissions: only what the account may see
@@ -116,7 +135,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await ops('sql', {sql: 'DELETE FROM integration_widget_cache'}); const blank = await api('dashboard/status'); assert.ok(blank.ok, blank.error); assert.ok(blank.services.some(s => s.status === 'unknown'));
 
     assert.deepEqual(errors, []);
-    console.log('Tile tests passed (values, comparison, calendar, weather, camera, problems, details, width, editing several tiles, templates, permissions, handover to the AI).');
+    console.log('Tile tests passed (values, comparison, calendar, weather, camera, problems, details, width, arranging, editing several tiles, templates, permissions, handover to the AI).');
   } catch (e) { try { await browser.contexts()[0].pages()[0].screenshot({path: os.tmpdir() + '/pengulab-tiles-fail.png'}); } catch { /* no page yet */ } throw e; }
   finally { await browser?.close(); php?.kill(); fs.rmSync(dir, {recursive: true, force: true}); }
 })().then(() => process.exit(0), e => { console.error(e); process.exit(1); });

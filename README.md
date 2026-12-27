@@ -17,7 +17,7 @@ It is built for people who want a fast overview, useful widgets and a setup that
 - **Real-time monitoring** – view live values and small charts at a glance; click a tile for its history, open findings and more values.
 - **Smart integrations** – connect tools like Pi-hole, AdGuard Home, OPNsense, NPMplus, Home Assistant, Proxmox VE, Proxmox Backup Server, Zabbix, Docker and Portainer through PenguHub.
 - **Useful controls** – pause DNS protection or control selected Home Assistant entities right from the dashboard.
-- **Free layout that fills the window** – move and resize tiles freely with magnetic snap, alone or several at once; the arrangement stretches to the width of every screen.
+- **Free layout that fills the window** – move and resize tiles freely with magnetic snap, alone or several at once, swap two by dropping one on the other, or let gaps close by themselves; the arrangement stretches to the width of every screen.
 - **Tiles for every purpose** – single values, comparisons of several services, and calendar, weather and cameras from Home Assistant.
 - **App groups** – drag one app onto another to create a compact iPhone/iPad-style folder and keep busy dashboards tidy.
 - **Several pages** – split your dashboard into tabs, start from a template, add headings, tidy up with one click and run any page full screen on a wall tablet.
@@ -196,6 +196,8 @@ See [LICENSE](LICENSE).
 ## Neuerungen
 
 Alle Änderungen stehen im [Changelog](CHANGELOG.md).
+
+**2.16.0** macht das Anordnen ruhiger: Kacheln weichen nur nach unten aus, tauschen die Plätze, lassen sich an allen Seiten ziehen und schließen auf Wunsch Lücken von selbst.
 
 **2.15.0** zeigt Probleme zuerst, öffnet beim Klick auf eine Kachel Details mit Verlauf, füllt die ganze Fensterbreite und bringt Kacheln für Einzelwerte, Vergleiche, Kalender, Wetter und Kameras sowie Seitenvorlagen.
 

@@ -45,7 +45,7 @@ pictures, app status, the installable app and the full screen view.
 
 `tiles.live.test.cjs` covers the dashboard tiles against the small homelab: open
 findings, details, single values, comparison, calendar, weather and camera, the
-width of the layout, editing several tiles, templates and permissions.
+width of the layout, swapping, pulling edges, closing gaps, editing several tiles, templates and permissions.
 
 Optionally set `CHROMIUM_EXECUTABLE` to an existing Chromium binary. Tests cover
 150 widgets, body geometry across modes, 12 edit/save/cancel cycles with stable

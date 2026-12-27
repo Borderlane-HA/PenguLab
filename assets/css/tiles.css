@@ -127,8 +127,27 @@ body.editing .widget [data-entity-open]{cursor:inherit}
 .choice-list .detail-note{padding:12px}
 
 /* ---- Editor ---- */
-.cols-control{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:calc(12px*var(--fs));font-weight:650;color:var(--muted);white-space:nowrap}
-.dashboard-toolbar .edit-hint{min-width:0}
+.cols-control{display:inline-flex;align-items:center;gap:6px;margin-left:6px;font-size:calc(12px*var(--fs));font-weight:650;color:var(--muted);white-space:nowrap}
+.dashboard-toolbar .edit-hint{min-width:0;margin-right:auto}
+.compact-toggle{display:inline-flex;align-items:center;gap:8px;padding:7px 12px 7px 9px;border:1px solid var(--border);border-radius:99px;background:var(--surface);color:var(--muted);font-family:inherit;font-size:calc(12px*var(--fs));font-weight:650;line-height:1.2;white-space:nowrap;cursor:pointer}
+.compact-toggle::before{content:"";width:26px;height:15px;border-radius:99px;background:radial-gradient(circle at 7.5px 50%,#fff 5px,transparent 5.6px) var(--soft);transition:background-color .15s}
+.compact-toggle[aria-pressed=true]{color:var(--text);border-color:color-mix(in srgb,var(--primary) 45%,var(--border))}.compact-toggle[aria-pressed=true]::before{background:radial-gradient(circle at 18.5px 50%,#fff 5px,transparent 5.6px) var(--primary)}
+/* The tile follows the pointer, the outline shows where it will land. */
+.canvas-layout .widget.dragging{opacity:.96;box-shadow:0 18px 44px rgba(15,18,40,.24)}
+.canvas-layout .widget.landing{transition:transform .16s ease;z-index:40}
+.drop-slot{position:absolute;z-index:0;border:2px dashed color-mix(in srgb,var(--primary) 65%,transparent);border-radius:var(--radius);background:color-mix(in srgb,var(--primary) 9%,transparent);pointer-events:none}
+.widget-edge{display:none;position:absolute;z-index:24;touch-action:none}
+.editing .canvas-layout .widget-edge{display:block}
+.widget-edge.n,.widget-edge.s{left:18px;right:18px;height:12px;cursor:ns-resize}.widget-edge.e,.widget-edge.w{top:18px;bottom:18px;width:12px;cursor:ew-resize}
+.widget-edge.n{top:-6px}.widget-edge.s{bottom:-6px}.widget-edge.e{right:-6px}.widget-edge.w{left:-6px}
+.widget-edge::after{content:"";position:absolute;inset:0;margin:auto;border-radius:9px;background:var(--primary);opacity:0;transition:opacity .12s}
+.widget-edge.n::after,.widget-edge.s::after{width:34px;height:5px}.widget-edge.e::after,.widget-edge.w::after{width:5px;height:34px}
+.editing .widget:is(:hover,:focus-within,:focus) .widget-edge::after{opacity:.55}.editing .widget-edge:hover::after{opacity:1!important}
+/* Everything keeps moving up anyway, so the upper edge has nothing to say there. */
+.is-compact .widget-edge.n{display:none!important}
+.place-here{position:absolute;z-index:30;transform:translate(-14px,-50%);box-shadow:0 10px 26px rgba(15,18,40,.22);white-space:nowrap}
+.widget.just-added{animation:justAdded 1.5s ease}@keyframes justAdded{0%,60%{outline:3px solid var(--primary);outline-offset:2px}100%{outline:3px solid transparent;outline-offset:8px}}
+@media(prefers-reduced-motion:reduce){.canvas-layout .widget.landing{transition:none}}
 .widget.selected{outline:3px solid var(--primary);outline-offset:1px}
 .marquee{position:fixed;z-index:60;border:1px solid var(--primary);border-radius:6px;background:color-mix(in srgb,var(--primary) 13%,transparent);pointer-events:none}
 .selection-bar{position:fixed;z-index:70;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:9px 10px 9px 17px;border:1px solid var(--border-strong);border-radius:16px;background:var(--surface);box-shadow:var(--shadow-lg,0 18px 48px rgba(0,0,0,.28));font-size:calc(13px*var(--fs))}
@@ -136,6 +155,7 @@ body.editing .widget [data-entity-open]{cursor:inherit}
 body:not(.editing) .selection-bar{display:none}
 
 @media(max-width:760px){
+  .widget-edge{display:none!important}
   /* On the phone the pill only appears when there is something to see. */
   .topbar .health-pill{display:none}.topbar .health-pill[data-level]:not([data-level=""]){display:inline-flex;flex:none;padding:0;width:36px;height:36px;justify-content:center;border-radius:12px}.topbar .health-pill #healthText{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   /* These two size their content by the tile, so they need a real height. */
@@ -144,3 +164,6 @@ body:not(.editing) .selection-bar{display:none}
   .modal.modal-wide{width:100%}.modal-wide .modal-footer{flex-wrap:wrap}.modal-wide .modal-footer .btn{flex:1 1 40%;justify-content:center;white-space:nowrap}
   .detail-issues li{grid-template-columns:auto minmax(0,1fr)}.detail-issues button{grid-column:2;justify-self:start}
 }
+
+/* With a finger the edges only react on the tile that was touched last, so that scrolling and moving keep working. */
+@media(pointer:coarse){.editing .widget:not(:focus,:focus-within) .widget-edge{display:none}.widget-edge.n,.widget-edge.s{height:22px}.widget-edge.e,.widget-edge.w{width:22px}.widget-edge.n{top:-11px}.widget-edge.s{bottom:-11px}.widget-edge.e{right:-11px}.widget-edge.w{left:-11px}}

@@ -612,7 +612,8 @@ body{background:var(--shell-highlight),var(--bg)}
   grid-row:auto;
 }
 .editing .dashboard-grid.canvas-layout{padding:0}
-.grid-reflowing.canvas-layout .widget:not(.dragging){transition:left .14s ease,top .14s ease,width .14s ease,height .14s ease,transform .14s ease}
+.grid-reflowing.canvas-layout .widget:not(.dragging){transition:left .16s ease,top .16s ease,width .16s ease}
+@media(prefers-reduced-motion:reduce){.grid-reflowing.canvas-layout .widget:not(.dragging){transition:none}}
 .canvas-layout::before{
   content:"";
   position:absolute;
@@ -699,7 +700,6 @@ body{background:var(--shell-highlight),var(--bg)}
 .editing .widget:focus{outline:2px solid var(--primary);outline-offset:2px;z-index:26}
 .editing .widget-type-app .widget-head,.editing .widget-type-app-group .widget-head{display:none}
 .editing .widget-head{cursor:inherit}
-.grid-reflowing.canvas-layout .widget:not(.dragging){transition:none}
 .widget.dragging{will-change:left,top;z-index:40}
 .layout-guides{position:absolute;inset:0;z-index:60;pointer-events:none;overflow:visible}
 .layout-guide{position:absolute;background:var(--primary);opacity:.75}

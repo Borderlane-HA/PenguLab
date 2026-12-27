@@ -111,7 +111,7 @@ final class Database
     public function dashboards(): array
     {
         $this->defaultDashboardId();
-        return array_map(static fn(array $d): array => ['id' => (string)$d['id'], 'name' => (string)$d['name'], 'admin_only' => (bool)$d['admin_only'], 'is_default' => (bool)$d['is_default'], 'cols' => (int)$d['cols']],
+        return array_map(static fn(array $d): array => ['id' => (string)$d['id'], 'name' => (string)$d['name'], 'admin_only' => (bool)$d['admin_only'], 'is_default' => (bool)$d['is_default'], 'cols' => (int)$d['cols'], 'compact' => (bool)$d['compact']],
             $this->pdo->query('SELECT * FROM dashboards ORDER BY position ASC, created_at ASC, id ASC')->fetchAll());
     }
 
@@ -287,7 +287,8 @@ SQL;
         $this->addColumn('dashboards', 'position', 'INTEGER NOT NULL DEFAULT 0');
         $this->addColumn('dashboards', 'admin_only', 'INTEGER NOT NULL DEFAULT 0');
         $this->addColumn('dashboards', 'cols', 'INTEGER NOT NULL DEFAULT 0');
-        $this->setMeta('schema_version', '7');
+        $this->addColumn('dashboards', 'compact', 'INTEGER NOT NULL DEFAULT 0');
+        $this->setMeta('schema_version', '8');
     }
 
     private function addColumn(string $table, string $column, string $definition): void

@@ -1,44 +1,75 @@
+# 2.16.0 · 2026-12-27
+
+Kacheln anordnen fühlt sich ruhiger an: Die anderen weichen nur nach unten aus, ähnlich große Kacheln tauschen die Plätze, und auf Wunsch schließen sich Lücken von selbst.
+
+## Verschieben
+
+- Die gezogene Kachel folgt dem Zeiger, ein **gestrichelter Umriss** zeigt, wo sie landet. Andere Kacheln rücken nur noch nach unten, nie mehr zur Seite, und kommen zurück, sobald du weiterziehst.
+- **Tauschen**: Eine Kachel auf eine ähnlich große ziehen, dann wechseln beide die Plätze. Sonst bewegt sich nichts. Bei Apps gilt: loslassen tauscht, halten macht eine Gruppe.
+- **Lücken schließen** ist ein neuer Schalter im Editor. Kacheln rücken dann von selbst nach oben auf. Er gilt für die jeweilige Seite und ist zunächst aus.
+- Am oberen und unteren Rand **scrollt die Seite mit**, auch auf dem Handy.
+- Mehrere ausgewählte Kacheln rasten beim Verschieben jetzt ebenfalls ein.
+
+## Größe ändern
+
+- **An allen vier Seiten** ziehen, nicht mehr nur an der Ecke. Die gegenüberliegende Seite bleibt stehen. Auf dem Tablet erscheinen die Griffe, sobald die Kachel angetippt wurde.
+- Der Knopf **↔** bietet Klein, Mittel, Groß und Volle Breite. Genaue Zahlen stehen weiter unter „Position und Größe“.
+
+## Neue Kacheln
+
+- Sie landen in der **ersten passenden Lücke** statt ganz unten, werden kurz hervorgehoben und ins Bild gescrollt. Das gilt auch für Apps und für Kacheln, die auf eine andere Seite wandern.
+- Im Editor eine **freie Fläche anklicken** und dort eine Kachel hinzufügen.
+- „Rückgängig“ und „Abbrechen“ nehmen auch solche Kacheln wieder weg.
+
+## Nach dem Update
+
+Container neu bauen und starten (`docker compose up -d --build`). Alle Kacheln bleiben, wo sie sind.
+
 # 2.15.0 · 2026-12-27
 
 Das Dashboard zeigt zuerst, was Aufmerksamkeit braucht. Kacheln öffnen Details mit Verlauf, das Layout nutzt die ganze Breite, es gibt fünf neue Kacheln und Seitenvorlagen.
 
-## Probleme zuerst
+<details><summary>Alle Änderungen in 2.15.0</summary>
+
+### Probleme zuerst
 
 - **Oben in der Leiste** steht „Alles in Ordnung“, „6 Hinweise“ oder „2 Probleme“. Ein Klick zeigt die Liste, sortiert nach Schwere, ein weiterer führt zum Dienst. Auf dem Handy erscheint dafür ein Knopf, sobald etwas ansteht.
 - **Betroffene Kacheln** bekommen einen farbigen Rand, und statt „Online“ steht dort die Zahl der Befunde.
 - Mit PenguOps gelten dessen Regeln, Grenzwerte und Wartungszeiten. Ohne PenguOps bewertet PenguLab die zuletzt geladenen Werte.
 
-## Kacheln anklicken
+### Kacheln anklicken
 
 - Ein Klick auf eine Dienst-Kachel öffnet offene Befunde, den **Verlauf** über 3 Stunden bis 30 Tage, weitere Werte und bei Pi-hole und AdGuard Home die letzten Blockierungen. **Öffnen** führt zur Oberfläche des Dienstes.
 - **Warum?** neben einem Befund gibt die Frage direkt an die KI in PenguOps weiter.
 - Sensoren aus Home Assistant zeigen ihren Verlauf aus Home Assistant.
 
-## Platz nutzen
+### Platz nutzen
 
 - Das Layout **füllt immer die Breite des Fensters**. Die Anordnung bleibt dabei erhalten. In schmalen Fenstern werden die Kacheln erst schmaler, dann insgesamt kleiner.
 - Mit **Kachelbreite − / +** im Editor bleibt rechts Platz für weitere Spalten.
 - Ist eine Kachel höher als nötig, erscheinen darin Kurven oder die zuletzt blockierten Domains. Abschaltbar je Integration unter „Freien Platz nutzen“.
 - Bei Pi-hole und AdGuard Home steht der Zustand nur noch einmal in der Kachel.
 
-## Neue Kacheln
+### Neue Kacheln
 
 - **Einzelwert**: eine Zahl groß, mit Verlauf im Hintergrund, aus jedem Dienst oder Sensor.
 - **Vergleich**: mehrere Dienste untereinander, zum Beispiel alle DNS-Filter mit Summe.
 - **Kalender**, **Wetter** und **Kamera** aus Home Assistant. Die Kamera zeigt Einzelbilder alle 2 Sekunden bis 5 Minuten. Das Zugangstoken bleibt auf dem Server.
 
-## Bearbeiten
+### Bearbeiten
 
 - **Mehrere Kacheln auswählen** mit Umschalt + Klick oder einem Rahmen, auf dem Tablet über „Auswählen“. Danach gemeinsam verschieben, duplizieren (Strg + D), auf eine andere Seite legen oder entfernen (Entf).
 - **Seitenvorlagen** für Netzwerk, Server, Smart Home und Wandtablet. Sie entstehen aus den eigenen Integrationen und Apps. Auch eine Kopie der offenen Seite ist möglich.
 - „Abbrechen“ nimmt auch Kopien zurück, die beim Bearbeiten entstanden sind.
 - „Position und Größe“ rechnet in Rasterschritten statt in Pixeln. RSS-Kacheln lassen sich nachträglich ändern.
 
-## Nach dem Update
+### Nach dem Update
 
 1. Container neu bauen und starten (`docker compose up -d --build`).
 2. Alle Kacheln bleiben an ihrem Platz. Auf breiten Bildschirmen werden sie breiter, weil das Layout jetzt das Fenster füllt. Wem das zu breit ist, der stellt es mit „Kachelbreite −“ ein.
 3. Kalender, Wetter und Kamera brauchen keine neuen Rechte, das vorhandene Home-Assistant-Token genügt.
+
+</details>
 
 # 2.14.0 · 2026-12-27
 

@@ -202,7 +202,7 @@ try {
             require_admin($auth);
             $body=json_body();
             save_layout($db, $body['widgets'] ?? [], (string)($body['engine'] ?? ''));
-            if (isset($body['cols'], $body['dashboard'])) $db->pdo()->prepare('UPDATE dashboards SET cols=? WHERE id=?')->execute([clean_cols($body['cols']), (string)$body['dashboard']]);
+            if (isset($body['cols'], $body['dashboard'])) $db->pdo()->prepare('UPDATE dashboards SET cols=?,compact=? WHERE id=?')->execute([clean_cols($body['cols']), empty($body['compact']) ? 0 : 1, (string)$body['dashboard']]);
             json_response(['ok' => true, 'widgets' => $db->widgets(), 'dashboards' => $db->dashboards(), 'settings'=>settings_payload($db)]);
 
         case 'widgets/data':
@@ -561,7 +561,7 @@ function save_dashboard(array $ctx, array $input): string
             if (!is_array($widget)) continue;
             try { create_widget($ctx,['dashboard'=>$id]+$widget); } catch (RuntimeException) { continue; }
         }
-        if (!empty($input['cols'])) $pdo->prepare('UPDATE dashboards SET cols=? WHERE id=?')->execute([clean_cols($input['cols']),$id]);
+        $pdo->prepare('UPDATE dashboards SET cols=?,compact=? WHERE id=?')->execute([clean_cols($input['cols'] ?? 0),empty($input['compact']) ? 0 : 1,$id]);
     } catch (\Throwable $e) { delete_dashboard($db,$id); throw $e; }
     return $id;
 }
@@ -573,7 +573,7 @@ function clean_cols(mixed $cols): int
     return $cols>0 ? max(60,min(512,$cols)) : 0;
 }
 
-/** Copies tiles within their page. The browser places them; until then they wait below everything else. */
+/** Copies tiles within their page. The browser places them next to the original. */
 function duplicate_widgets(array $ctx, array $input): array
 {
     $db=$ctx['db'];$created=[];
@@ -602,7 +602,7 @@ function delete_dashboard(Database $db, string $id): void
     });
 }
 
-/** Puts the tile below everything else on the other page. */
+/** Puts the tile into the first gap on the other page. */
 function move_widget(Database $db, string $id, string $dashboard): void
 {
     if (!in_array($dashboard,array_column($db->dashboards(),'id'),true)) throw new RuntimeException('Seite nicht gefunden.');
@@ -610,8 +610,9 @@ function move_widget(Database $db, string $id, string $dashboard): void
     if (!$widget) throw new RuntimeException('Widget not found.');
     if ($widget['dashboard_id']===$dashboard) return;
     $config=$widget['config'];unset($config['mobile_order']);
-    $db->pdo()->prepare('UPDATE widgets SET dashboard_id=?,x=0,y=?,config_json=?,updated_at=? WHERE id=?')
-        ->execute([$dashboard,next_free_row($db,$dashboard),json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),gmdate(DATE_ATOM),$id]);
+    [$x,$y]=first_gap($db,$dashboard,$widget['type'],(int)$widget['w'],(int)$widget['h']);
+    $db->pdo()->prepare('UPDATE widgets SET dashboard_id=?,x=?,y=?,config_json=?,updated_at=? WHERE id=?')
+        ->execute([$dashboard,$x,$y,json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),gmdate(DATE_ATOM),$id]);
 }
 
 function next_free_row(Database $db, string $dashboard): int
@@ -619,6 +620,39 @@ function next_free_row(Database $db, string $dashboard): int
     $q=$db->pdo()->prepare('SELECT COALESCE(MAX(y+h),0) FROM widgets WHERE dashboard_id=?');$q->execute([$dashboard]);
     $bottom=(int)$q->fetchColumn();
     return $bottom>0 && $db->setting('layout_engine','legacy24')==='canvas8' ? $bottom+2 : $bottom;
+}
+
+/**
+ * The first place from the top where a new tile fits without touching the others.
+ * Headings start a new section and therefore always go to the end.
+ * @return array{0:int,1:int}
+ */
+function first_gap(Database $db, string $dashboard, string $type, int $w, int $h): array
+{
+    $below=[0,next_free_row($db,$dashboard)];
+    if ($type==='heading' || $db->setting('layout_engine','legacy24')!=='canvas8') return $below;
+    $q=$db->pdo()->prepare('SELECT type,x,y,w,h FROM widgets WHERE dashboard_id=?');$q->execute([$dashboard]);
+    $tiles=array_map(static fn(array $t): array => ['type'=>(string)$t['type']]+array_map('intval',$t),$q->fetchAll());
+    if (!$tiles) return [0,0];
+    $q=$db->pdo()->prepare('SELECT cols FROM dashboards WHERE id=?');$q->execute([$dashboard]);
+    $cols=max((int)$q->fetchColumn() ?: 120,...array_map(static fn(array $t): int => $t['x']+$t['w'],$tiles));
+    // The usual distance on this page, so that the new tile sits like the others.
+    $count=[1=>0,2=>0,3=>0];
+    foreach ($tiles as $a) foreach ($tiles as $b) {
+        $dy=$b['y']-$a['y']-$a['h'];$dx=$b['x']-$a['x']-$a['w'];
+        if (isset($count[$dy]) && $b['x']<$a['x']+$a['w'] && $b['x']+$b['w']>$a['x']) $count[$dy]++;
+        elseif (isset($count[$dx]) && $b['y']<$a['y']+$a['h'] && $b['y']+$b['h']>$a['y']) $count[$dx]++;
+    }
+    $gap=max($count)>0 ? (int)array_search(max($count),$count,true) : 2;
+    $end=static fn(array $t): int => $t['y']+$t['h']+($t['type']==='heading' ? 1 : $gap);
+    $rows=array_values(array_unique([0,...array_map($end,$tiles)]));sort($rows);
+    foreach ($rows as $y) {
+        $near=array_filter($tiles,static fn(array $t): bool => $end($t)>$y && $t['y']<$y+$h+$gap);
+        usort($near,static fn(array $a,array $b): int => $a['x']<=>$b['x']);
+        $x=0;foreach ($near as $t) { if ($x+$w+$gap<=$t['x']) break; $x=max($x,$t['x']+$t['w']+$gap); }
+        if ($x+$w<=$cols) return [$x,$y];
+    }
+    return $below;
 }
 
 /** Smallest size of a tile in 8 px steps; the browser uses the same numbers. */
@@ -1180,6 +1214,7 @@ function create_widget(array $ctx, array $input): array
         $x = max(0, min(24-$w, (int)($input['x'] ?? 0)));
     }
     $y = max(0, (int)($input['y'] ?? next_free_row($db, $dashboard)));
+    if (!isset($input['x']) && !isset($input['y'])) [$x, $y] = first_gap($db, $dashboard, $type, $w, $h);
     $now = gmdate(DATE_ATOM);
     $stmt = $db->pdo()->prepare('INSERT INTO widgets(id,dashboard_id,type,title,x,y,w,h,config_json,created_at,updated_at) VALUES(:id,:dashboard,:type,:title,:x,:y,:w,:h,:config,:created,:updated)');
     $stmt->execute([
@@ -1625,12 +1660,12 @@ function import_data(array $ctx, mixed $data): void
             $pages = [];
             if (is_array($data['dashboards'] ?? null)) foreach (array_slice($data['dashboards'], 0, 20) as $page) {
                 $pageId = (string)($page['id'] ?? ''); $pageName = mb_substr(trim(strip_tags((string)($page['name'] ?? ''))), 0, 40);
-                if (preg_match('/^[A-Za-z0-9-]{1,60}$/', $pageId) && $pageName !== '' && !isset($pages[$pageId])) $pages[$pageId] = [$pageName, !empty($page['admin_only']) ? 1 : 0, clean_cols($page['cols'] ?? 0)];
+                if (preg_match('/^[A-Za-z0-9-]{1,60}$/', $pageId) && $pageName !== '' && !isset($pages[$pageId])) $pages[$pageId] = [$pageName, !empty($page['admin_only']) ? 1 : 0, clean_cols($page['cols'] ?? 0), empty($page['compact']) ? 0 : 1];
             }
             if ($pages) {
                 $pdo->exec('DELETE FROM dashboards');
-                $insert = $pdo->prepare('INSERT INTO dashboards(id,name,is_default,created_at,position,admin_only,cols) VALUES(?,?,?,?,?,?,?)');
-                foreach (array_keys($pages) as $i => $pageId) $insert->execute([$pageId, $pages[$pageId][0], $i === 0 ? 1 : 0, gmdate(DATE_ATOM), $i, $pages[$pageId][1], $pages[$pageId][2]]);
+                $insert = $pdo->prepare('INSERT INTO dashboards(id,name,is_default,created_at,position,admin_only,cols,compact) VALUES(?,?,?,?,?,?,?,?)');
+                foreach (array_keys($pages) as $i => $pageId) $insert->execute([$pageId, $pages[$pageId][0], $i === 0 ? 1 : 0, gmdate(DATE_ATOM), $i, $pages[$pageId][1], $pages[$pageId][2], $pages[$pageId][3]]);
             }
             foreach ($data['widgets'] as $widget) {
                 if (!is_array($widget)) continue;
