@@ -1,0 +1,12 @@
+# Manual Apache installations: only the entry points and static assets are public.
+# The Docker image does the same in router.php.
+Options -Indexes
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(index\.php|api\.php|favicon\.png|manifest\.webmanifest|sw\.js|offline\.html)?$ - [L]
+  RewriteRule ^(assets|(data/)?addons/[a-z0-9][a-z0-9_-]*/assets)/.+\.(css|js|svg|png|jpe?g|webp|gif|ico|woff2)$ - [L,NC]
+  RewriteRule ^ - [R=404,L]
+</IfModule>
+<IfModule !mod_rewrite.c>
+  Require all denied
+</IfModule>
