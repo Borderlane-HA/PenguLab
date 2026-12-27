@@ -11,7 +11,7 @@ final class OpsDefinitions
     public static function for(array $ctx, string $type): array
     {
         if (isset(self::$cache[$type])) return self::$cache[$type];
-        $definition = [];
+        $definition = $type === 'apps' ? require __DIR__ . '/ops-apps.php' : [];
         foreach ($ctx['addons']->enabledManifests() as $manifest) {
             if (($manifest['integration']['type'] ?? '') !== $type) continue;
             $file = $manifest['_path'] . '/ops.php';
@@ -40,6 +40,7 @@ final class OpsDefinitions
 
     public static function client(array $ctx, string $integrationId): OpsClient
     {
+        if ($integrationId === 'apps') return new OpsClient(['id' => 'apps', 'name' => 'Apps', 'base_url' => ''], $ctx['integrations']->http(), [], static fn(): array => AppMonitor::summary($ctx['db']->pdo()));
         $integration = $ctx['integrations']->full($integrationId);
         if (!$integration || empty($integration['enabled'])) throw new \RuntimeException('Integration nicht verfügbar.');
         $definition = self::for($ctx, (string)$integration['type']);

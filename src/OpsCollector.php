@@ -11,7 +11,7 @@ final class OpsCollector
     {
         $p = $ctx['db']->pdo();
         $settings = OpsStore::settings($p);
-        $integrations = $ctx['integrations']->list();
+        $integrations = OpsStore::sources($ctx);
         $due = 0;
         $space = @disk_free_space($ctx['dataDir'] ?? dirname(__DIR__));
         $full = $space !== false && $space < 314572800;
@@ -34,7 +34,7 @@ final class OpsCollector
             $p->prepare('DELETE FROM ops_incidents WHERE resolved_at IS NOT NULL AND resolved_at<?')->execute([$now - 90 * 86400]);
             $p->prepare('DELETE FROM ops_chats WHERE updated_at<?')->execute([$now - 30 * 86400]);
             $p->exec('DELETE FROM ops_messages WHERE chat_id NOT IN (SELECT id FROM ops_chats)');
-            foreach (['ops_snapshots', 'ops_rules', 'ops_incidents', 'ops_series'] as $table) $p->exec("DELETE FROM $table WHERE integration_id NOT IN (SELECT id FROM integrations)");
+            foreach (['ops_snapshots', 'ops_rules', 'ops_incidents', 'ops_series'] as $table) $p->exec("DELETE FROM $table WHERE integration_id<>'apps' AND integration_id NOT IN (SELECT id FROM integrations)");
         }
         return $due;
     }
@@ -48,13 +48,14 @@ final class OpsCollector
         $started = microtime(true);
         $now = time();
         try {
-            $s = $ctx['integrations']->collect($id, $definition['options'], $r['interval'] - 2, $fetched);
+            if ($type === 'apps') { $s = AppMonitor::summary($p); $fetched = $now; }
+            else $s = $ctx['integrations']->collect($id, $definition['options'], $r['interval'] - 2, $fetched);
             $ms = (int)round((microtime(true) - $started) * 1000);
             if (isset($definition['collect'])) $s = ($definition['collect'])(OpsDefinitions::client($ctx, $id), $s, $r) + $s;
             $now = max($now, $fetched);
             $metrics = isset($definition['metrics']) ? ($definition['metrics'])($s) : self::generic($s);
             // Values shared with the dashboard keep their time, otherwise counters would seem to stand still.
-            if ($fetched >= (int)$started) $metrics['ops.response'] = ['label' => 'Antwortzeit', 'value' => $ms, 'unit' => 'ms'];
+            if ($type !== 'apps' && $fetched >= (int)$started) $metrics['ops.response'] = ['label' => 'Antwortzeit', 'value' => $ms, 'unit' => 'ms'];
             $values = OpsMetrics::store($p, $id, $metrics, $fetched, $history && $r['history']);
             // One busy second is no finding.
             foreach (['cpu_percent' => 'cpu'] as $field => $key) {

@@ -106,7 +106,7 @@
 .ops-field.wide,.ops-sub>p{grid-column:1/-1}
 .ops-check{display:flex;gap:10px;align-items:flex-start;margin:8px 0;cursor:pointer;font-size:calc(14px*var(--fs))}
 .ops-check input,.ops-inline input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--primary);flex:none}
-.ops-check b{font-weight:600}.ops-check small{display:block}
+.ops-check b{font-weight:600}.ops-field>label .info-btn,.ops-check .info-btn{margin-left:6px}.ops-check small{display:block}
 .ops-inline{display:inline-flex;gap:7px;align-items:center;font-size:calc(13px*var(--fs))}
 .ops-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 

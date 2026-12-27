@@ -18,6 +18,10 @@ It is built for people who want a fast overview, useful widgets and a setup that
 - **Useful controls** – pause DNS protection or control selected Home Assistant entities right from the dashboard.
 - **Free 8 px canvas layout** – move and resize widgets freely on desktop or iPad with the same 8 px magnetic snap horizontally and vertically; nearby tiles temporarily make room while dragging.
 - **App groups** – drag one app onto another to create a compact iPhone/iPad-style folder and keep busy dashboards tidy.
+- **Several pages** – split your dashboard into tabs, add headings, tidy up with one click and run any page full screen on a wall tablet.
+- **Themes** – 22 ready-made themes from calm to nerdy, plus your own colours and background picture with adjustable brightness and blur.
+- **App status** – a dot on every app shows whether it answers.
+- **Installable** – add PenguLab to the home screen of your phone (Android requires HTTPS).
 - **Readable on every screen** – choose the text size per user and per tile; larger text never cuts off values.
 - **German and English** – switch the language in the settings.
 - **Private by design** – your data stays on your own server.
@@ -165,7 +169,7 @@ Please change the password after your first login.
   ```nginx
   location = / { rewrite ^ /index.php last; }
   location ~ ^/(index|api)\.php$ { include fastcgi_params; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; fastcgi_pass unix:/run/php/php-fpm.sock; }
-  location ~ ^/(favicon\.png|assets/.+|(data/)?addons/[a-z0-9_-]+/assets/.+\.(css|js|svg|png|jpe?g|webp))$ { try_files $uri =404; }
+  location ~ ^/(favicon\.png|manifest\.webmanifest|sw\.js|offline\.html|assets/.+|(data/)?addons/[a-z0-9_-]+/assets/.+\.(css|js|svg|png|jpe?g|webp))$ { try_files $uri =404; }
   location / { return 404; }
   ```
 
@@ -187,17 +191,14 @@ Please change the password after your first login.
 
 See [LICENSE](LICENSE).
 
-## 2.13.0: PenguOps beantwortet Fragen
+## Neuerungen
 
-„Warum ist das Netzwerk so langsam?“ oder „Warum wurde die Automation ausgeführt?“: PenguOps sieht live in den Diensten nach und antwortet mit Belegen. Dazu Abfrageintervall, KI-Freigabe und eigene Hinweise je Dienst, Verlauf, Ausblick und Meldungen aufs Handy. Siehe [Release Notes](RELEASE_NOTES_2.13.0.md).
+Alle Änderungen stehen im [Changelog](CHANGELOG.md).
 
-PenguOps ist optional und wird im PenguHub installiert. Docker startet Sammler und KI-Dienst automatisch. Ohne Docker laufen dafür dauerhaft `php bin/penguops-worker.php` und `php bin/penguops-worker.php --ai`.
+**2.14.0** bringt mehrere Dashboard-Seiten, Themes mit eigenem Hintergrundbild, Status an den Apps, Info-Knöpfe in allen Formularen und PenguLab als App auf dem Handy.
 
-## 2.12.0: Sicherheit, Schriftgröße und stimmige Live-Werte
+**2.13.0** hat PenguOps neu gebaut: „Warum ist das Netzwerk so langsam?“ oder „Warum wurde die Automation ausgeführt?“ beantwortet es mit Live-Abfragen in deinen Diensten. PenguOps ist optional und wird im PenguHub installiert.
 
-Sicherheitsupdate für alle Docker-Installationen. Dazu einstellbare Schriftgröße, verlässliche Live- und Offline-Anzeige, neue Zabbix-Auswertung und ein JSON-Widget mit Feldauswahl. Siehe [Release Notes](RELEASE_NOTES_2.12.0.md).
+Docker startet die Hintergrunddienste automatisch. Ohne Docker laufen dafür dauerhaft `php bin/penguops-worker.php` (App-Status, PenguOps) und `php bin/penguops-worker.php --ai` (Fragen an die KI).
 
-## 2.10.0: Editor und Smart Home
-
-Magnetisches Ausrichten, weniger Layout-Arbeit und ioBroker-/Node-RED-Widgets.
-Siehe [Release Notes](RELEASE_NOTES_2.10.0.md) und [Einrichtung der neuen Integrationen](docs/SMART_HOME.md).
+Einrichtung von ioBroker und Node-RED: [Smart Home](docs/SMART_HOME.md).

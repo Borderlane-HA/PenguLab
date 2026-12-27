@@ -78,7 +78,7 @@ final class OpsTools
     public static function services(array $ctx): array
     {
         $out = [];
-        foreach ($ctx['integrations']->list() as $integration) {
+        foreach (OpsStore::sources($ctx) as $integration) {
             if (empty($integration['enabled'] ?? true)) continue;
             $r = OpsStore::rules($ctx['db']->pdo(), $integration['id']);
             if (!$r['enabled'] || !$r['ai']) continue;

@@ -41,13 +41,15 @@ A package can declare:
     "type": "example",
     "name": "Example Service",
     "fields": [
-      {"key": "base_url", "label": "URL", "type": "url", "required": true},
-      {"key": "token", "label": "API token", "type": "password", "secret": true, "required": true},
+      {"key": "base_url", "label": "Address", "type": "url", "required": true, "help": "The address you open in the browser.", "example": "http://192.168.1.10:8080"},
+      {"key": "token", "label": "API token", "type": "password", "secret": true, "required": true, "help": "Create one under Settings > API."},
       {"key": "verify_tls", "label": "Verify TLS certificate", "type": "boolean", "default": false}
     ]
   }
 }
 ```
+
+`help` and `example` appear behind an info button next to the label (2.14+); fields themselves stay empty. Both are optional and work for `widget_options`, too. Older packages keep working: their `placeholder` is shown as the example.
 
 A connector returns an associative array. The initial generic summary widget displays simple returned values; package-specific widgets can be added later without changing the integration credentials.
 

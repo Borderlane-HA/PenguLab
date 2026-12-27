@@ -16,6 +16,7 @@ function icon(string $name): string
         'back' => '<path d="m15 18-6-6 6-6"/>',
         'menu' => '<path d="M4 7h16M4 12h16M4 17h16"/>',
         'collapse' => '<path d="m14 7-5 5 5 5"/>',
+        'theme' => '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.9 1.9-1.9 0-1.2-.9-1.5-.9-2.6 0-1 .8-1.6 1.8-1.6H17a4 4 0 0 0 4-4C21 6.3 17 3 12 3z"/><path d="M7.5 12h.01M9.5 7.8h.01M14.5 7.8h.01"/>',
         'logout' => '<path d="M10 17l5-5-5-5M15 12H3M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/>',
     ];
     $path = $paths[$name] ?? $paths['apps'];
@@ -34,6 +35,19 @@ function i18nHead(string $language, string $assetVersion): string
 function fontButton(): string
 {
     return '<button class="topbar-font" id="fontButton" type="button" title="Schriftgröße" aria-label="Schriftgröße" aria-expanded="false"><small>A</small>A</button>';
+}
+
+function themeButton(): string
+{
+    return '<button class="topbar-font topbar-theme" id="themeButton" type="button" title="Theme" aria-label="Theme wählen" aria-expanded="false">' . icon('theme') . '</button>';
+}
+
+/** Installable app: manifest, icons and the colour of the phone's status bar. */
+function appHead(string $assetVersion): string
+{
+    $v = htmlspecialchars($assetVersion);
+    return '<link rel="manifest" href="manifest.webmanifest?v=' . $v . '"><link rel="apple-touch-icon" href="assets/img/app-180.png?v=' . $v . '">'
+        . '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="PenguLab"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#0a0d16">';
 }
 
 function renderSidebar(AddonManager $addons, string $active = 'dashboard', ?Auth $auth = null, string $version = 'dev'): void

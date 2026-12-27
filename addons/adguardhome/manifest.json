@@ -19,21 +19,24 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://adguard.local",
-        "required": true
+        "required": true,
+        "help": "Die Adresse der AdGuard-Oberfläche, so wie du sie im Browser öffnest.",
+        "example": "http://192.168.1.2"
       },
       {
         "key": "username",
-        "label": "Username",
-        "type": "text"
+        "label": "Benutzername",
+        "type": "text",
+        "help": "Dasselbe Konto wie in der AdGuard-Oberfläche."
       },
       {
         "key": "password",
-        "label": "Password",
+        "label": "Passwort",
         "type": "password",
-        "secret": true
+        "secret": true,
+        "help": "Einen eigenen API-Schlüssel gibt es bei AdGuard Home nicht, deshalb das Passwort des Kontos."
       },
       {
         "key": "verify_tls",
@@ -59,7 +62,8 @@
         "key": "show_controls",
         "label": "Schutz-Steuerung anzeigen",
         "type": "boolean",
-        "default": true
+        "default": true,
+        "help": "Menü an der Kachel, mit dem Administratoren den Schutz pausieren können."
       },
       {
         "key": "show_recent_blocked",
@@ -113,7 +117,8 @@
             "value": "60",
             "label": "alle 60 Sekunden"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       }
     ]
   },

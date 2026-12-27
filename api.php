@@ -40,6 +40,49 @@ try {
             require_method('GET');
             json_response(['ok' => true] + bootstrap_payload($ctx));
 
+        case 'background':
+            require_method('GET');
+            \PenguLab\Themes::send($db, $auth, $ctx['dataDir']);
+
+        case 'look/save':
+            require_method('POST');
+            json_response(['ok' => true, 'look' => \PenguLab\Themes::save($db, $auth, json_body())]);
+
+        case 'look/background':
+            require_method('POST');
+            if (!isset($_FILES['image'])) json_response(['ok' => true, 'look' => \PenguLab\Themes::removeBackground($db, $auth, $ctx['dataDir'])]);
+            if (!is_array($_FILES['image']) || (int)$_FILES['image']['error'] !== UPLOAD_ERR_OK || !is_uploaded_file((string)$_FILES['image']['tmp_name'])) throw new RuntimeException('Das Bild ist nicht angekommen. Höchstens 6 MB sind möglich.');
+            json_response(['ok' => true, 'look' => \PenguLab\Themes::upload($db, $auth, $ctx['dataDir'], (string)$_FILES['image']['tmp_name'])]);
+
+        case 'look/share':
+            require_method('POST');
+            require_admin($auth);
+            \PenguLab\Themes::share($db, $auth, $ctx['dataDir']);
+            json_response(['ok' => true]);
+
+        case 'dashboards/save':
+            require_method('POST');
+            require_admin($auth);
+            $id = save_dashboard($db, json_body());
+            json_response(['ok' => true, 'id' => $id, 'dashboards' => $db->dashboards()]);
+
+        case 'dashboards/delete':
+            require_method('POST');
+            require_admin($auth);
+            delete_dashboard($db, (string)(json_body()['id'] ?? ''));
+            json_response(['ok' => true, 'dashboards' => $db->dashboards(), 'widgets' => $db->widgets()]);
+
+        case 'widgets/move':
+            require_method('POST');
+            require_admin($auth);
+            $body = json_body();
+            move_widget($db, (string)($body['id'] ?? ''), (string)($body['dashboard'] ?? ''));
+            json_response(['ok' => true, 'widgets' => $db->widgets()]);
+
+        case 'apps/status':
+            require_method('GET');
+            json_response(['ok' => true, 'status' => (object)\PenguLab\AppMonitor::status($db->pdo())]);
+
         case 'apps/list':
             require_method('GET');
             json_response(['ok' => true, 'apps' => $db->apps()]);
@@ -70,10 +113,9 @@ try {
             require_method('POST');
             require_admin($auth);
             $input = json_body();
-            foreach (['theme', 'language', 'dashboard_title'] as $key) {
+            foreach (['language', 'dashboard_title'] as $key) {
                 if (array_key_exists($key, $input)) {
                     $value = $input[$key];
-                    if ($key === 'theme' && !in_array($value, ['system', 'light', 'dark'], true)) continue;
                     if ($key === 'language' && !in_array($value, ['de', 'en'], true)) continue;
                     $db->setSetting($key, $value);
                 }
@@ -250,7 +292,7 @@ try {
             $integration=$integrations->full($id);
             if(!$integration||!in_array($integration['type'],['iobroker','nodered'],true))throw new RuntimeException('Automation integration not found.');
             $entityId=(string)($input['entity_id']??'');$exposed=false;
-            foreach($db->widgets() as $w){$c=$w['config']??[];
+            foreach(reachable_widgets($db,$auth) as $w){$c=$w['config']??[];
                 if($w['type']==='automation-entities'&&($c['integration_id']??'')===$id&&($c['show_controls']??true)&&in_array($entityId,$c['entity_ids']??[],true)){$exposed=true;break;}
             }
             if(!$exposed)json_response(['ok'=>false,'error'=>'This data point is not exposed for control.'],403);
@@ -285,7 +327,7 @@ try {
                 'entity_id' => trim((string)($input['entity_id'] ?? '')),
                 'action' => trim((string)($input['action'] ?? '')),
             ];
-            if (!homeassistant_entity_is_exposed($db, $id, $payload['entity_id'])) {
+            if (!homeassistant_entity_is_exposed($db, $auth, $id, $payload['entity_id'])) {
                 json_response(['ok'=>false,'error'=>'This Home Assistant entity is not exposed by a dashboard widget.'],403);
             }
             if (array_key_exists('position', $input)) $payload['position'] = (int)$input['position'];
@@ -331,7 +373,9 @@ try {
 
         case 'users/delete':
             require_method('POST'); require_admin($auth);
-            $auth->deleteUser(trim((string)(json_body()['id']??'')));
+            $deleted=trim((string)(json_body()['id']??''));
+            $auth->deleteUser($deleted);
+            \PenguLab\Themes::forget($ctx['dataDir'],$deleted);
             json_response(['ok'=>true,'users'=>$auth->listUsers()]);
 
         case 'users/password':
@@ -412,16 +456,104 @@ function visible_widgets(array $ctx): array
 {
     $widgets=$ctx['db']->widgets(); $auth=$ctx['auth'];
     if($auth->isAdmin()) return $widgets;
-    return array_values(array_filter($widgets,function($w)use($auth){
+    $pages=array_column(visible_dashboards($ctx['db'],$auth),'id');
+    return array_values(array_filter($widgets,function($w)use($auth,$pages){
+        if(!in_array($w['dashboard_id'],$pages,true)) return false;
         if(($w['type']??'')==='ipmanager-summary') return $auth->canIpManager();
         if(in_array(($w['type']??''),['integration-summary','homeassistant-entities','automation-entities'],true)) return $auth->canIntegration((string)($w['config']['integration_id']??''));
         return true;
     }));
 }
 
+/** Pages can be reserved for administrators. */
+function visible_dashboards(Database $db, $auth): array
+{
+    return array_values(array_filter($db->dashboards(),fn($d)=>$auth->isAdmin()||!$d['admin_only']));
+}
+
+/** Widgets of the pages the user may open; what they show also decides what may be switched. */
+function reachable_widgets(Database $db, $auth): array
+{
+    $pages=array_column(visible_dashboards($db,$auth),'id');
+    return array_values(array_filter($db->widgets(),fn($w)=>in_array($w['dashboard_id'],$pages,true)));
+}
+
+function save_dashboard(Database $db, array $input): string
+{
+    $pdo=$db->pdo();$pages=$db->dashboards();
+    if (is_array($input['order'] ?? null)) {
+        $order=array_values(array_unique(array_filter(array_map('strval',$input['order']))));
+        $known=array_column($pages,'id');
+        if (count($order)!==count($known) || array_diff($known,$order)) throw new RuntimeException('Die Reihenfolge der Seiten passt nicht mehr. Bitte neu laden.');
+        $db->transaction(function($pdo) use($order): void {
+            $q=$pdo->prepare('UPDATE dashboards SET position=?,is_default=? WHERE id=?');
+            foreach($order as $i=>$id)$q->execute([$i,$i===0?1:0,$id]);
+        });
+        return $order[0];
+    }
+    $id=trim((string)($input['id'] ?? ''));
+    $name=mb_substr(trim(strip_tags((string)($input['name'] ?? ''))),0,40);
+    if ($name==='') throw new RuntimeException('Bitte einen Namen für die Seite eingeben.');
+    $restricted=!empty($input['admin_only'])?1:0;
+    if ($id!=='') {
+        if (!in_array($id,array_column($pages,'id'),true)) throw new RuntimeException('Seite nicht gefunden.');
+        if ($restricted && !array_filter($pages,fn($d)=>$d['id']!==$id&&!$d['admin_only'])) throw new RuntimeException('Mindestens eine Seite muss für alle sichtbar bleiben.');
+        $pdo->prepare('UPDATE dashboards SET name=?,admin_only=? WHERE id=?')->execute([$name,$restricted,$id]);
+        return $id;
+    }
+    if (count($pages)>=20) throw new RuntimeException('Mehr als 20 Seiten sind nicht möglich.');
+    if ($db->setting('layout_engine','legacy24')!=='canvas8') throw new RuntimeException('Bitte zuerst am Computer „Layout bearbeiten“ öffnen und speichern, danach lassen sich Seiten anlegen.');
+    $id=Database::uuid('dash');
+    $position=(int)$pdo->query('SELECT COALESCE(MAX(position),0)+1 FROM dashboards')->fetchColumn();
+    $pdo->prepare('INSERT INTO dashboards(id,name,is_default,created_at,position,admin_only) VALUES(?,?,0,?,?,?)')->execute([$id,$name,gmdate(DATE_ATOM),$position,$restricted]);
+    return $id;
+}
+
+function delete_dashboard(Database $db, string $id): void
+{
+    $pages=$db->dashboards();$rest=array_values(array_filter($pages,fn($d)=>$d['id']!==$id));
+    if (count($rest)===count($pages)) throw new RuntimeException('Seite nicht gefunden.');
+    if (!$rest) throw new RuntimeException('Die letzte Seite lässt sich nicht löschen.');
+    if (!array_filter($rest,fn($d)=>!$d['admin_only'])) throw new RuntimeException('Mindestens eine Seite muss für alle sichtbar bleiben.');
+    $db->transaction(function($pdo) use($id,$rest): void {
+        $pdo->prepare('DELETE FROM widgets WHERE dashboard_id=?')->execute([$id]);
+        $pdo->prepare('DELETE FROM dashboards WHERE id=?')->execute([$id]);
+        $pdo->exec('UPDATE dashboards SET is_default=0');
+        $pdo->prepare('UPDATE dashboards SET is_default=1 WHERE id=?')->execute([$rest[0]['id']]);
+    });
+}
+
+/** Puts the tile below everything else on the other page. */
+function move_widget(Database $db, string $id, string $dashboard): void
+{
+    if (!in_array($dashboard,array_column($db->dashboards(),'id'),true)) throw new RuntimeException('Seite nicht gefunden.');
+    $widget=widget_by_id($db,$id);
+    if (!$widget) throw new RuntimeException('Widget not found.');
+    if ($widget['dashboard_id']===$dashboard) return;
+    $config=$widget['config'];unset($config['mobile_order']);
+    $db->pdo()->prepare('UPDATE widgets SET dashboard_id=?,x=0,y=?,config_json=?,updated_at=? WHERE id=?')
+        ->execute([$dashboard,next_free_row($db,$dashboard),json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),gmdate(DATE_ATOM),$id]);
+}
+
+function next_free_row(Database $db, string $dashboard): int
+{
+    $q=$db->pdo()->prepare('SELECT COALESCE(MAX(y+h),0) FROM widgets WHERE dashboard_id=?');$q->execute([$dashboard]);
+    $bottom=(int)$q->fetchColumn();
+    return $bottom>0 && $db->setting('layout_engine','legacy24')==='canvas8' ? $bottom+2 : $bottom;
+}
+
+/** Smallest size of a tile in 8 px steps; the browser uses the same numbers. */
+function widget_min(string $type): array
+{
+    if ($type==='heading') return [11,4];
+    return in_array($type,['app','app-group','homeassistant-entities','automation-entities'],true) ? [11,9] : [20,11];
+}
+
 function require_widget_access(Database $db, $auth, string $id): void
 {
+    $pages=array_column(visible_dashboards($db,$auth),'id');
     foreach($db->widgets() as $w){if($w['id']!==$id)continue;
+        if(!in_array($w['dashboard_id'],$pages,true))json_response(['ok'=>false,'error'=>'No permission for this dashboard page.'],403);
         if(($w['type']??'')==='ipmanager-summary'&&!$auth->canIpManager())json_response(['ok'=>false,'error'=>'No permission for IP Manager.'],403);
         if(in_array(($w['type']??''),['integration-summary','homeassistant-entities','automation-entities'],true)&&!$auth->canIntegration((string)($w['config']['integration_id']??'')))json_response(['ok'=>false,'error'=>'No permission for this integration.'],403);
         return;
@@ -448,7 +580,9 @@ function bootstrap_payload(array $ctx): array
         'defaultPassword' => $ctx['auth']->isUsingDefaultAdminPassword(),
         'users' => $ctx['auth']->isAdmin() ? $ctx['auth']->listUsers() : [],
         'apps' => $ctx['db']->apps(),
+        'dashboards' => visible_dashboards($ctx['db'], $ctx['auth']),
         'widgets' => visible_widgets($ctx),
+        'appStatus' => (object)\PenguLab\AppMonitor::status($ctx['db']->pdo()),
         'addons' => $ctx['auth']->isAdmin() ? $ctx['addons']->all() : [],
         'widgetCatalog' => $ctx['auth']->isAdmin() ? $ctx['addons']->widgetCatalog() : [],
         'integrationTypes' => $ctx['auth']->isAdmin() ? $ctx['addons']->integrationTypes() : [],
@@ -456,10 +590,10 @@ function bootstrap_payload(array $ctx): array
     ];
 }
 
-function homeassistant_entity_is_exposed(Database $db, string $integrationId, string $entityId): bool
+function homeassistant_entity_is_exposed(Database $db, $auth, string $integrationId, string $entityId): bool
 {
     if ($integrationId === '' || $entityId === '') return false;
-    foreach ($db->widgets() as $widget) {
+    foreach (reachable_widgets($db, $auth) as $widget) {
         if (($widget['type'] ?? '') !== 'homeassistant-entities') continue;
         $config = is_array($widget['config'] ?? null) ? $widget['config'] : [];
         if ((string)($config['integration_id'] ?? '') !== $integrationId) continue;
@@ -503,7 +637,7 @@ function save_app(Database $db, array $input): array
     $category = mb_substr(trim(strip_tags((string)($input['category'] ?? ''))), 0, 80);
     $image = clean_image((string)($input['image'] ?? ''));
     $now = gmdate(DATE_ATOM);
-    $existingStmt = $db->pdo()->prepare('SELECT id,position,created_at,image,url FROM apps WHERE id=:id');
+    $existingStmt = $db->pdo()->prepare('SELECT id,position,created_at,image,url,monitor FROM apps WHERE id=:id');
     $existingStmt->execute(['id' => $id]);
     $existing = $existingStmt->fetch();
     $position = $existing ? (int)$existing['position'] : (int)$db->pdo()->query('SELECT COALESCE(MAX(position),-1)+1 FROM apps')->fetchColumn();
@@ -523,13 +657,16 @@ function save_app(Database $db, array $input): array
     }
 
     $stmt = $db->pdo()->prepare(
-        'INSERT INTO apps(id,name,url,description,category,image,position,created_at,updated_at) VALUES(:id,:name,:url,:description,:category,:image,:position,:created,:updated) '
-        . 'ON CONFLICT(id) DO UPDATE SET name=excluded.name,url=excluded.url,description=excluded.description,category=excluded.category,image=excluded.image,updated_at=excluded.updated_at'
+        'INSERT INTO apps(id,name,url,description,category,image,position,monitor,created_at,updated_at) VALUES(:id,:name,:url,:description,:category,:image,:position,:monitor,:created,:updated) '
+        . 'ON CONFLICT(id) DO UPDATE SET monitor=excluded.monitor,name=excluded.name,url=excluded.url,description=excluded.description,category=excluded.category,image=excluded.image,updated_at=excluded.updated_at'
     );
-    $stmt->execute(compact('id','name','url','description','category','image','position','created') + ['updated' => $now]);
+    $monitor = array_key_exists('monitor', $input) ? (int)(bool)$input['monitor'] : (int)($existing['monitor'] ?? 1);
+    $stmt->execute(compact('id','name','url','description','category','image','position','monitor','created') + ['updated' => $now]);
+    // A changed address starts with a clean slate.
+    if ($existing && $existing['url'] !== $url) $db->pdo()->prepare('DELETE FROM app_status WHERE app_id=?')->execute([$id]);
 
     if (!$existing && !empty($input['add_to_dashboard'])) {
-        create_widget($db, null, ['type' => 'app', 'config' => ['app_id' => $id, 'layout' => 'vertical'], 'w' => 1, 'h' => 4]);
+        create_widget($db, null, ['type' => 'app', 'dashboard' => (string)($input['dashboard'] ?? ''), 'config' => ['app_id' => $id, 'layout' => 'vertical'], 'w' => 1, 'h' => 4]);
     }
 
     $stmt = $db->pdo()->prepare('SELECT * FROM apps WHERE id=:id');
@@ -576,9 +713,9 @@ function annotate_npmplus_hosts(Database $db, array $integration, array $hosts):
     return $hosts;
 }
 
-function app_has_standalone_widget(Database $db, string $appId): bool
+function app_has_standalone_widget(Database $db, string $appId, string $page): bool
 {
-    foreach ($db->widgets() as $widget) {
+    foreach ($db->widgets($page) as $widget) {
         if (($widget['type'] ?? '') === 'app' && (string)($widget['config']['app_id'] ?? '') === $appId) return true;
     }
     return false;
@@ -595,6 +732,7 @@ function import_npmplus_apps(Database $db, IntegrationManager $integrations, arr
     if (count($selected) > 250) throw new RuntimeException('Too many Proxy Hosts selected for one import.');
     $category = mb_substr(trim(strip_tags((string)($input['category'] ?? 'NPMplus'))), 0, 80);
     if ($category === '') $category = 'NPMplus';
+    $page = page_id($db, $input);
     $dashboardMode = (string)($input['dashboard_mode'] ?? 'library');
     if (!in_array($dashboardMode, ['library','individual','group'], true)) $dashboardMode = 'library';
     $groupName = mb_substr(trim(strip_tags((string)($input['group_name'] ?? 'NPMplus'))), 0, 100) ?: 'NPMplus';
@@ -666,22 +804,22 @@ function import_npmplus_apps(Database $db, IntegrationManager $integrations, arr
     $groupWidgetId = trim((string)($config['dashboard_group_widget_id'] ?? ''));
     if ($dashboardMode === 'individual') {
         foreach ($importedIds as $appId) {
-            if (app_group_owner($db, $appId) !== null || app_has_standalone_widget($db, $appId)) continue;
-            create_widget($db, null, ['type'=>'app','config'=>['app_id'=>$appId,'layout'=>'vertical'],'w'=>11,'h'=>9]);
+            if (app_group_owner($db, $appId, $page) !== null || app_has_standalone_widget($db, $appId, $page)) continue;
+            create_widget($db, null, ['dashboard'=>$page,'type'=>'app','config'=>['app_id'=>$appId,'layout'=>'vertical'],'w'=>11,'h'=>9]);
         }
     } elseif ($dashboardMode === 'group' && $importedIds !== []) {
         // Group mode is an explicit request to consolidate these shortcuts. Remove only
         // their standalone dashboard widgets; the App Library entries themselves remain.
-        $standalone = $db->pdo()->query("SELECT id,config_json FROM widgets WHERE type='app'")->fetchAll();
+        $group = $groupWidgetId !== '' ? widget_by_id($db, $groupWidgetId) : null;
+        if ($group) $page = $group['dashboard_id'];
+        $standalone = array_filter($db->widgets($page), fn($w) => $w['type'] === 'app');
         $selectedApps = array_fill_keys($importedIds, true);
         $deleteStandalone = $db->pdo()->prepare('DELETE FROM widgets WHERE id=:id');
         foreach ($standalone as $row) {
-            $wc = json_decode((string)$row['config_json'], true) ?: [];
-            if (isset($selectedApps[(string)($wc['app_id'] ?? '')])) $deleteStandalone->execute(['id'=>$row['id']]);
+            if (isset($selectedApps[(string)($row['config']['app_id'] ?? '')])) $deleteStandalone->execute(['id'=>$row['id']]);
         }
-        $group = $groupWidgetId !== '' ? widget_by_id($db, $groupWidgetId) : null;
-        $available = array_values(array_filter($importedIds, static function(string $appId) use ($db, $groupWidgetId): bool {
-            $owner = app_group_owner($db, $appId, $groupWidgetId);
+        $available = array_values(array_filter($importedIds, static function(string $appId) use ($db, $page, $groupWidgetId): bool {
+            $owner = app_group_owner($db, $appId, $page, $groupWidgetId);
             return $owner === null;
         }));
         if ($group && ($group['type'] ?? '') === 'app-group') {
@@ -689,10 +827,10 @@ function import_npmplus_apps(Database $db, IntegrationManager $integrations, arr
             $ids = array_values(array_unique(array_merge($ids, $available)));
             if (count($ids) >= 2) update_widget($db, ['id'=>$groupWidgetId,'title'=>$groupName,'config'=>group_config($ids,$group['config'] ?? [])]);
         } elseif (count($available) >= 2) {
-            $newGroup = create_widget($db, null, ['type'=>'app-group','title'=>$groupName,'config'=>['app_ids'=>$available],'w'=>14,'h'=>12]);
+            $newGroup = create_widget($db, null, ['dashboard'=>$page,'type'=>'app-group','title'=>$groupName,'config'=>['app_ids'=>$available],'w'=>14,'h'=>12]);
             $groupWidgetId = (string)($newGroup['id'] ?? '');
-        } elseif (count($available) === 1 && !app_has_standalone_widget($db, $available[0])) {
-            create_widget($db, null, ['type'=>'app','config'=>['app_id'=>$available[0],'layout'=>'vertical'],'w'=>11,'h'=>9]);
+        } elseif (count($available) === 1 && !app_has_standalone_widget($db, $available[0], $page)) {
+            create_widget($db, null, ['dashboard'=>$page,'type'=>'app','config'=>['app_id'=>$available[0],'layout'=>'vertical'],'w'=>11,'h'=>9]);
         }
     }
 
@@ -787,9 +925,10 @@ function group_config(array $appIds, array $base = []): array
     return $keep;
 }
 
-function app_group_owner(Database $db, string $appId, string $exceptGroupId = ''): ?string
+/** An app may appear once per page: alone or in one group. */
+function app_group_owner(Database $db, string $appId, string $dashboard, string $exceptGroupId = ''): ?string
 {
-    foreach ($db->widgets() as $widget) {
+    foreach ($db->widgets($dashboard) as $widget) {
         if (($widget['type'] ?? '') !== 'app-group' || (string)$widget['id'] === $exceptGroupId) continue;
         $ids = is_array($widget['config']['app_ids'] ?? null) ? array_map('strval',$widget['config']['app_ids']) : [];
         if (in_array($appId,$ids,true)) return (string)$widget['id'];
@@ -813,7 +952,8 @@ function manage_app_group(Database $db, array $input): array
         if ($sourceApp === '' || $targetApp === '' || $sourceApp === $targetApp) throw new RuntimeException('Apps konnten nicht gruppiert werden.');
         $apps = apps_by_ids($db, [$targetApp,$sourceApp]);
         if (count($apps) !== 2) throw new RuntimeException('Eine der Apps wurde nicht gefunden.');
-        foreach ([$targetApp,$sourceApp] as $appId) if (app_group_owner($db,$appId) !== null) throw new RuntimeException('Eine der Apps ist bereits in einer anderen Gruppe.');
+        if ($source['dashboard_id'] !== $target['dashboard_id']) throw new RuntimeException('Beide Apps müssen auf derselben Seite liegen.');
+        foreach ([$targetApp,$sourceApp] as $appId) if (app_group_owner($db,$appId,$target['dashboard_id']) !== null) throw new RuntimeException('Eine der Apps ist bereits in einer anderen Gruppe.');
         $title = mb_substr(trim(strip_tags((string)($input['title'] ?? ''))),0,100) ?: suggested_group_name($apps);
         $config = group_config([$targetApp,$sourceApp], $target['config'] ?? []);
         $db->transaction(function($pdo) use($source,$target,$title,$config,$now): void {
@@ -831,7 +971,7 @@ function manage_app_group(Database $db, array $input): array
         $appId = trim((string)($source['config']['app_id'] ?? ''));
         $ids = is_array($group['config']['app_ids'] ?? null) ? array_map('strval',$group['config']['app_ids']) : [];
         if ($appId === '' || !apps_by_ids($db,[$appId])) throw new RuntimeException('App wurde nicht gefunden.');
-        $owner=app_group_owner($db,$appId,(string)$group['id']);if($owner!==null)throw new RuntimeException('Diese App ist bereits in einer anderen Gruppe.');
+        $owner=app_group_owner($db,$appId,$group['dashboard_id'],(string)$group['id']);if($owner!==null)throw new RuntimeException('Diese App ist bereits in einer anderen Gruppe.');
         if (!in_array($appId,$ids,true)) $ids[]=$appId;
         $config = group_config($ids,$group['config'] ?? []);
         $db->transaction(function($pdo) use($source,$group,$config,$now): void {
@@ -846,10 +986,11 @@ function manage_app_group(Database $db, array $input): array
         $apps = apps_by_ids($db,$ids);
         if (count($apps) < 2) throw new RuntimeException('Wähle mindestens zwei Apps für eine Gruppe.');
         $ids = array_map(fn($a)=>(string)$a['id'],$apps);
-        foreach ($ids as $appId) if (app_group_owner($db,$appId) !== null) throw new RuntimeException('Eine ausgewählte App ist bereits in einer anderen Gruppe.');
+        $page = page_id($db, $input);
+        foreach ($ids as $appId) if (app_group_owner($db,$appId,$page) !== null) throw new RuntimeException('Eine ausgewählte App ist bereits in einer anderen Gruppe.');
         $title = mb_substr(trim(strip_tags((string)($input['title'] ?? ''))),0,100) ?: suggested_group_name($apps);
         $standalone = [];
-        foreach ($db->widgets() as $w) if ($w['type']==='app' && in_array((string)($w['config']['app_id'] ?? ''),$ids,true)) $standalone[]=$w;
+        foreach ($db->widgets($page) as $w) if ($w['type']==='app' && in_array((string)($w['config']['app_id'] ?? ''),$ids,true)) $standalone[]=$w;
         usort($standalone,fn($a,$b)=>($a['y']<=>$b['y'])?:($a['x']<=>$b['x']));
         if ($standalone) {
             $base=$standalone[0];$config=group_config($ids,$base['config']??[]);
@@ -861,7 +1002,7 @@ function manage_app_group(Database $db, array $input): array
             });
             return ['group_id'=>(string)$base['id']];
         }
-        $group=create_widget($db,null,['type'=>'app-group','title'=>$title,'config'=>group_config($ids),'w'=>18,'h'=>16]);
+        $group=create_widget($db,null,['type'=>'app-group','dashboard'=>$page,'title'=>$title,'config'=>group_config($ids),'w'=>18,'h'=>16]);
         return ['group_id'=>(string)($group['id'] ?? '')];
     }
 
@@ -869,12 +1010,12 @@ function manage_app_group(Database $db, array $input): array
         $group = widget_by_id($db, trim((string)($input['group_widget_id'] ?? '')));
         $appId = trim((string)($input['app_id'] ?? ''));
         if (!$group || $group['type'] !== 'app-group' || !apps_by_ids($db,[$appId])) throw new RuntimeException('App oder Gruppe wurde nicht gefunden.');
-        $owner=app_group_owner($db,$appId,(string)$group['id']);if($owner!==null)throw new RuntimeException('Diese App ist bereits in einer anderen Gruppe.');
+        $owner=app_group_owner($db,$appId,$group['dashboard_id'],(string)$group['id']);if($owner!==null)throw new RuntimeException('Diese App ist bereits in einer anderen Gruppe.');
         $ids=is_array($group['config']['app_ids']??null)?array_map('strval',$group['config']['app_ids']):[];
         if(!in_array($appId,$ids,true))$ids[]=$appId;
         $config=group_config($ids,$group['config']??[]);
         $db->transaction(function($pdo) use($group,$appId,$config,$now): void {
-            $rows=$pdo->query("SELECT id,config_json FROM widgets WHERE type='app'")->fetchAll();$del=$pdo->prepare('DELETE FROM widgets WHERE id=:id');
+            $rows=$pdo->prepare("SELECT id,config_json FROM widgets WHERE type='app' AND dashboard_id=?");$rows->execute([$group['dashboard_id']]);$rows=$rows->fetchAll();$del=$pdo->prepare('DELETE FROM widgets WHERE id=:id');
             foreach($rows as $row){$c=json_decode((string)$row['config_json'],true)?:[];if((string)($c['app_id']??'')===$appId)$del->execute(['id'=>$row['id']]);}
             $pdo->prepare('UPDATE widgets SET config_json=:config,updated_at=:updated WHERE id=:id')->execute(['config'=>json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'updated'=>$now,'id'=>$group['id']]);
         });
@@ -893,7 +1034,7 @@ function manage_app_group(Database $db, array $input): array
             elseif(count($remaining)===1){$config=array_intersect_key($group['config']??[],array_flip(['mobile_order','mobile_size']));$config['app_id']=$remaining[0];$config['layout']='vertical';$pdo->prepare("UPDATE widgets SET type='app',title='',config_json=:config,updated_at=:updated WHERE id=:id")->execute(['config'=>json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'updated'=>$now,'id'=>$group['id']]);}
             else{$pdo->prepare('DELETE FROM widgets WHERE id=:id')->execute(['id'=>$group['id']]);}
         });
-        $new=create_widget($db,null,['type'=>'app','config'=>['app_id'=>$appId,'layout'=>'vertical'],'w'=>11,'h'=>9]);
+        $new=create_widget($db,null,['type'=>'app','dashboard'=>$group['dashboard_id'],'config'=>['app_id'=>$appId,'layout'=>'vertical'],'w'=>11,'h'=>9]);
         return ['widget_id'=>(string)($new['id']??'')];
     }
 
@@ -904,41 +1045,47 @@ function manage_app_group(Database $db, array $input): array
         if(!$ids){$db->pdo()->prepare('DELETE FROM widgets WHERE id=:id')->execute(['id'=>$group['id']]);return [];}
         $first=array_shift($ids);$config=array_intersect_key($group['config']??[],array_flip(['mobile_order','mobile_size']));$config['app_id']=$first;$config['layout']='vertical';
         $db->pdo()->prepare("UPDATE widgets SET type='app',title='',config_json=:config,updated_at=:updated WHERE id=:id")->execute(['config'=>json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'updated'=>$now,'id'=>$group['id']]);
-        foreach($ids as $appId)create_widget($db,null,['type'=>'app','config'=>['app_id'=>$appId,'layout'=>'vertical'],'w'=>11,'h'=>9]);
+        foreach($ids as $appId)create_widget($db,null,['type'=>'app','dashboard'=>$group['dashboard_id'],'config'=>['app_id'=>$appId,'layout'=>'vertical'],'w'=>11,'h'=>9]);
         return [];
     }
 
     throw new RuntimeException('Unknown app group action.');
 }
 
+/** The page a new tile belongs to; without a valid one it is the first page. */
+function page_id(Database $db, array $input): string
+{
+    $id = trim((string)($input['dashboard'] ?? ''));
+    return in_array($id, array_column($db->dashboards(), 'id'), true) ? $id : $db->defaultDashboardId();
+}
+
 function create_widget(Database $db, $addons, array $input): array
 {
     $type = trim((string)($input['type'] ?? ''));
-    $allowed = ['app', 'app-group', 'clock', 'note'];
+    $allowed = ['app', 'app-group', 'clock', 'note', 'heading'];
     if ($addons) {
         foreach ($addons->widgetCatalog() as $item) $allowed[] = (string)($item['type'] ?? '');
     }
     if ($type === '' || !in_array($type, array_unique($allowed), true)) throw new RuntimeException('Unknown widget type.');
     $id = Database::uuid('widget');
-    $dashboard = $db->defaultDashboardId();
+    $dashboard = page_id($db, $input);
     $config = is_array($input['config'] ?? null) ? $input['config'] : [];
     $title = mb_substr(trim(strip_tags((string)($input['title'] ?? ''))), 0, 100);
     if ($type === 'app') {
         $appId = trim((string)($config['app_id'] ?? ''));
         if ($appId === '' || !apps_by_ids($db,[$appId])) throw new RuntimeException('App wurde nicht gefunden.');
-        if (app_group_owner($db,$appId) !== null) throw new RuntimeException('Diese App liegt bereits in einer App-Gruppe. Löse sie dort zuerst heraus.');
+        if (app_group_owner($db,$appId,$dashboard) !== null) throw new RuntimeException('Diese App liegt bereits in einer App-Gruppe. Löse sie dort zuerst heraus.');
     }
     if ($type === 'app-group') {
         $ids = array_values(array_slice(array_unique(array_filter(array_map('strval', is_array($config['app_ids'] ?? null) ? $config['app_ids'] : []))),0,64));
         if (count($ids) < 2 || count(apps_by_ids($db,$ids)) !== count($ids)) throw new RuntimeException('Eine App-Gruppe benötigt mindestens zwei gültige Apps.');
-        foreach ($ids as $appId) if (app_group_owner($db,$appId) !== null) throw new RuntimeException('Eine App ist bereits in einer anderen Gruppe.');
+        foreach ($ids as $appId) if (app_group_owner($db,$appId,$dashboard) !== null) throw new RuntimeException('Eine App ist bereits in einer anderen Gruppe.');
         $config = group_config($ids,$config);
         if ($title === '') $title = suggested_group_name(apps_by_ids($db,$ids));
     }
     $canvas = $db->setting('layout_engine', 'legacy24') === 'canvas8';
     if ($canvas) {
-        $minW = in_array($type, ['app','app-group','homeassistant-entities','automation-entities'], true) ? 11 : 20;
-        $minH = in_array($type, ['app','app-group','homeassistant-entities','automation-entities'], true) ? 9 : 11;
+        [$minW, $minH] = widget_min($type);
         $w = max($minW, min(512, (int)($input['w'] ?? 42)));
         $h = max($minH, min(512, (int)($input['h'] ?? 26)));
         $x = max(0, min(512-$w, (int)($input['x'] ?? 0)));
@@ -948,8 +1095,7 @@ function create_widget(Database $db, $addons, array $input): array
         $h = max(4, min(32, (int)($input['h'] ?? 8)));
         $x = max(0, min(24-$w, (int)($input['x'] ?? 0)));
     }
-    $maxY = (int)$db->pdo()->query('SELECT COALESCE(MAX(y+h),0) FROM widgets')->fetchColumn();
-    $y = max(0, (int)($input['y'] ?? $maxY));
+    $y = max(0, (int)($input['y'] ?? next_free_row($db, $dashboard)));
     $now = gmdate(DATE_ATOM);
     $stmt = $db->pdo()->prepare('INSERT INTO widgets(id,dashboard_id,type,title,x,y,w,h,config_json,created_at,updated_at) VALUES(:id,:dashboard,:type,:title,:x,:y,:w,:h,:config,:created,:updated)');
     $stmt->execute([
@@ -972,7 +1118,7 @@ function update_widget(Database $db, array $input): void
     if (($existing['type'] ?? '') === 'app-group') {
         $ids = array_values(array_slice(array_unique(array_filter(array_map('strval', is_array($config['app_ids'] ?? null) ? $config['app_ids'] : []))),0,64));
         if (count($ids) < 2 || count(apps_by_ids($db,$ids)) !== count($ids)) throw new RuntimeException('Eine App-Gruppe benötigt mindestens zwei gültige Apps.');
-        foreach ($ids as $appId) if (app_group_owner($db,$appId,$id) !== null) throw new RuntimeException('Eine App ist bereits in einer anderen Gruppe.');
+        foreach ($ids as $appId) if (app_group_owner($db,$appId,$existing['dashboard_id'],$id) !== null) throw new RuntimeException('Eine App ist bereits in einer anderen Gruppe.');
         $config = group_config($ids,$config);
         $title = $title !== '' ? $title : 'Apps';
     }
@@ -995,7 +1141,7 @@ function save_layout(Database $db, mixed $items, string $engine = ''): void
     foreach ($existing as $widget) {
         $layout[(string)$widget['id']] = [
             'id'=>(string)$widget['id'],
-            'type'=>(string)$widget['type'],
+            'type'=>(string)$widget['type'], 'page'=>(string)$widget['dashboard_id'],
             'x'=>(int)$widget['x'], 'y'=>(int)$widget['y'],
             'w'=>(int)$widget['w'], 'h'=>(int)$widget['h'],
         ];
@@ -1012,8 +1158,7 @@ function save_layout(Database $db, mixed $items, string $engine = ''): void
 
         $canvas = $engine === 'canvas8' || ($engine === '' && $db->setting('layout_engine', 'legacy24') === 'canvas8');
         if ($canvas) {
-            $minW = in_array(($layout[$id]['type'] ?? ''), ['app','app-group','homeassistant-entities','automation-entities'], true) ? 11 : 20;
-            $minH = in_array(($layout[$id]['type'] ?? ''), ['app','app-group','homeassistant-entities','automation-entities'], true) ? 9 : 11;
+            [$minW, $minH] = widget_min((string)($layout[$id]['type'] ?? ''));
             $w = max($minW, min(512, (int)($item['w'] ?? $layout[$id]['w'])));
             $h = max($minH, min(512, (int)($item['h'] ?? $layout[$id]['h'])));
             $x = max(0, min(512-$w, (int)($item['x'] ?? $layout[$id]['x'])));
@@ -1032,6 +1177,7 @@ function save_layout(Database $db, mixed $items, string $engine = ''): void
         $a = $rows[$i];
         for ($j=$i+1; $j<$count; $j++) {
             $b = $rows[$j];
+            if ($a['page'] !== $b['page']) continue;
             $overlap = $a['x'] < $b['x']+$b['w'] && $a['x']+$a['w'] > $b['x']
                 && $a['y'] < $b['y']+$b['h'] && $a['y']+$a['h'] > $b['y'];
             if ($overlap) throw new RuntimeException('Dashboard layout contains overlapping widgets. Move the widgets apart and save again.');
@@ -1196,6 +1342,8 @@ function widget_data(Database $db, $addons, $integrations, string $id, bool $cac
         case 'app-group':
             $ids = is_array($config['app_ids'] ?? null) ? array_values(array_slice(array_unique(array_filter(array_map('strval',$config['app_ids']))),0,64)) : [];
             return ['kind'=>'app-group','apps'=>apps_by_ids($db,$ids),'title'=>(string)($widget['title'] ?: 'Apps')];
+        case 'heading':
+            return ['kind'=>'heading'];
         case 'clock':
             return ['kind'=>'clock','server_time'=>gmdate(DATE_ATOM)];
         case 'note':
@@ -1323,6 +1471,7 @@ function export_data(array $ctx): array
         'exported_at'=>gmdate(DATE_ATOM),
         'settings'=>settings_payload($db),
         'apps'=>$db->apps(),
+        'dashboards'=>$db->dashboards(),
         'widgets'=>$db->widgets(),
         'enabled_addons'=>$enabledAddons,
         'addon_data'=>$addonData,
@@ -1356,7 +1505,8 @@ function import_data(array $ctx, mixed $data): void
 
     $db->transaction(function($pdo) use ($data,$db,$importGridScale,$importColumnScale,$importVersion,$normalizedImportVersion,$importCanvasGlobal): void {
         if (is_array($data['settings'] ?? null)) {
-            foreach (['theme','language','sidebar_compact','dashboard_title','layout_engine'] as $key) {
+            if (is_string($data['settings']['theme'] ?? null)) $db->setSetting('theme', \PenguLab\Themes::clean(['theme' => $data['settings']['theme']])['theme']);
+            foreach (['language','sidebar_compact','dashboard_title','layout_engine'] as $key) {
                 if (array_key_exists($key, $data['settings'])) $db->setSetting($key, $data['settings'][$key]);
             }
         }
@@ -1369,6 +1519,17 @@ function import_data(array $ctx, mixed $data): void
 
         if (is_array($data['widgets'] ?? null)) {
             $pdo->exec('DELETE FROM widgets');
+            // Exports before 2.14 know only one page.
+            $pages = [];
+            if (is_array($data['dashboards'] ?? null)) foreach (array_slice($data['dashboards'], 0, 20) as $page) {
+                $pageId = (string)($page['id'] ?? ''); $pageName = mb_substr(trim(strip_tags((string)($page['name'] ?? ''))), 0, 40);
+                if (preg_match('/^[A-Za-z0-9-]{1,60}$/', $pageId) && $pageName !== '' && !isset($pages[$pageId])) $pages[$pageId] = [$pageName, !empty($page['admin_only']) ? 1 : 0];
+            }
+            if ($pages) {
+                $pdo->exec('DELETE FROM dashboards');
+                $insert = $pdo->prepare('INSERT INTO dashboards(id,name,is_default,created_at,position,admin_only) VALUES(?,?,?,?,?,?)');
+                foreach (array_keys($pages) as $i => $pageId) $insert->execute([$pageId, $pages[$pageId][0], $i === 0 ? 1 : 0, gmdate(DATE_ATOM), $i, $pages[$pageId][1]]);
+            }
             foreach ($data['widgets'] as $widget) {
                 if (!is_array($widget)) continue;
                 $id = trim((string)($widget['id'] ?? '')) ?: Database::uuid('widget');
@@ -1380,8 +1541,7 @@ function import_data(array $ctx, mixed $data): void
                 $rawH=(int)($widget['h']??($importCanvas?26:($importGridScale===4?2:8)));
                 $rawY=(int)($widget['y']??0);
                 if ($importCanvas) {
-                    $minW=in_array($type,['app','app-group','homeassistant-entities','automation-entities'],true)?11:20;
-                    $minH=in_array($type,['app','app-group','homeassistant-entities','automation-entities'],true)?9:11;
+                    [$minW,$minH]=widget_min($type);
                     $w=max($minW,min(512,$rawW));$h=max($minH,min(512,$rawH));$x=max(0,min(512-$w,$rawX));$y=max(0,$rawY);
                 } else {
                     $minW=in_array($type,['app','app-group','homeassistant-entities','automation-entities'],true)?2:4;
@@ -1390,7 +1550,7 @@ function import_data(array $ctx, mixed $data): void
                 $title=mb_substr(trim(strip_tags((string)($widget['title']??''))),0,100);
                 $config=is_array($widget['config']??null)?$widget['config']:[];
                 $stmt=$pdo->prepare('INSERT INTO widgets(id,dashboard_id,type,title,x,y,w,h,config_json,created_at,updated_at) VALUES(:id,:dashboard,:type,:title,:x,:y,:w,:h,:config,:created,:updated)');
-                $stmt->execute(['id'=>$id,'dashboard'=>$db->defaultDashboardId(),'type'=>(string)($widget['type']??'note'),'title'=>$title,'x'=>$x,'y'=>$y,'w'=>$w,'h'=>$h,'config'=>json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'created'=>$now,'updated'=>$now]);
+                $stmt->execute(['id'=>$id,'dashboard'=>page_id($db,['dashboard'=>$widget['dashboard_id']??'']),'type'=>(string)($widget['type']??'note'),'title'=>$title,'x'=>$x,'y'=>$y,'w'=>$w,'h'=>$h,'config'=>json_encode($config,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'created'=>$now,'updated'=>$now]);
             }
         }
 

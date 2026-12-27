@@ -31,7 +31,7 @@ final class OpsNotify
     {
         $p = $ctx['db']->pdo();
         $now = time();
-        $integrations = array_column($ctx['integrations']->list(), null, 'id');
+        $integrations = array_column(OpsStore::sources($ctx), null, 'id');
         $quiet = self::quiet($p, $n, $now);
         $rules = [];
         foreach ($integrations as $id => $i) $rules[$id] = OpsStore::rules($p, $id);

@@ -18,27 +18,31 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "Endpoint URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://service.local/api/status",
-        "required": true
+        "required": true,
+        "help": "Eine Adresse, die JSON liefert. Den Inhalt kannst du unten laden und die gewünschten Werte anklicken.",
+        "example": "https://dienst.example.org/api/status"
       },
       {
         "key": "bearer_token",
-        "label": "Bearer token",
+        "label": "Bearer-Token",
         "type": "password",
-        "secret": true
+        "secret": true,
+        "help": "Freiwillig. Wird als „Authorization: Bearer …“ mitgeschickt."
       },
       {
         "key": "username",
-        "label": "Basic auth username",
-        "type": "text"
+        "label": "Benutzername (Basic Auth)",
+        "type": "text",
+        "help": "Freiwillig. Nur wenn die Adresse eine Anmeldung per Basic Auth verlangt."
       },
       {
         "key": "password",
-        "label": "Basic auth password",
+        "label": "Passwort (Basic Auth)",
         "type": "password",
-        "secret": true
+        "secret": true,
+        "help": "Freiwillig. Gehört zum Benutzernamen darüber."
       },
       {
         "key": "verify_tls",
@@ -71,7 +75,8 @@
             "value": "300",
             "label": "alle 5 Minuten"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       }
     ],
     "templates": [

@@ -108,7 +108,8 @@ final class Auth
 
     public function canIntegration(string $id): bool
     {
-        if($this->isAdmin()) return true;
+        // The app library is visible to everyone, and so is whether an app answers.
+        if($this->isAdmin() || $id==='apps') return true;
         return in_array($id,$this->user['permissions']['integrations']??[],true);
     }
     public function canIpManager(): bool { return $this->isAdmin() || !empty($this->user['permissions']['ipmanager']); }

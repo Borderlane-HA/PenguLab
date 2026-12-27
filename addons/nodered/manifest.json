@@ -19,17 +19,19 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "PenguLab Bridge URL",
+        "label": "Adresse der Bridge",
         "type": "url",
         "required": true,
-        "placeholder": "http://nodered.local:1880/pengulab"
+        "help": "Adresse von Node-RED mit „/pengulab“ am Ende. Vorher die Datei addons/nodered/pengulab-bridge.json in Node-RED importieren.",
+        "example": "http://192.168.1.10:1880/pengulab"
       },
       {
         "key": "access_token",
-        "label": "PenguLab Bridge Token",
+        "label": "Token der Bridge",
         "type": "password",
         "secret": true,
-        "required": true
+        "required": true,
+        "help": "Derselbe Token, den du in Node-RED im Tab „PenguLab Bridge“ als PENGULAB_TOKEN einträgst. Du denkst ihn dir selbst aus, mindestens 16 Zeichen."
       },
       {
         "key": "verify_tls",
@@ -65,7 +67,8 @@
             "value": "60",
             "label": "alle 60 Sekunden"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       }
     ]
   },

@@ -23,12 +23,13 @@ if (isset($scripts[$path])) {
 }
 
 $types = [
-    'css' => 'text/css; charset=utf-8', 'js' => 'text/javascript; charset=utf-8', 'svg' => 'image/svg+xml',
+    'html' => 'text/html; charset=utf-8', 'css' => 'text/css; charset=utf-8', 'js' => 'text/javascript; charset=utf-8', 'svg' => 'image/svg+xml',
     'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'webp' => 'image/webp',
     'gif' => 'image/gif', 'ico' => 'image/x-icon', 'woff2' => 'font/woff2',
+    'webmanifest' => 'application/manifest+json; charset=utf-8',
 ];
 $file = null;
-if ($path === '/favicon.png' || preg_match('~^/(?:assets|addons/[a-z0-9][a-z0-9_-]*/assets)/[A-Za-z0-9_./-]+$~', $path) === 1) {
+if (in_array($path, ['/favicon.png', '/manifest.webmanifest', '/sw.js', '/offline.html'], true) || preg_match('~^/(?:assets|addons/[a-z0-9][a-z0-9_-]*/assets)/[A-Za-z0-9_./-]+$~', $path) === 1) {
     $real = realpath(__DIR__ . $path);
     // realpath() resolves "..": the result must still be the very file that was asked for.
     if ($real !== false && $real === __DIR__ . $path && is_file($real)) $file = $real;

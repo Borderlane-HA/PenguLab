@@ -18,23 +18,26 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "NPMplus URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://npm.example.local",
-        "required": true
+        "required": true,
+        "help": "Die Adresse der Verwaltungsoberfläche, meist mit Port 81.",
+        "example": "https://192.168.1.10:81"
       },
       {
         "key": "username",
-        "label": "Login / E-Mail",
+        "label": "Login oder E-Mail",
         "type": "text",
-        "required": true
+        "required": true,
+        "help": "Am besten ein eigenes Konto in NPMplus, das Proxy-Hosts nur ansehen darf."
       },
       {
         "key": "password",
         "label": "Passwort",
         "type": "password",
         "secret": true,
-        "required": true
+        "required": true,
+        "help": "Das Passwort dieses Kontos."
       },
       {
         "key": "verify_tls",

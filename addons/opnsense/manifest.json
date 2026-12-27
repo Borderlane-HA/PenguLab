@@ -19,24 +19,27 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://opnsense.local",
-        "required": true
+        "required": true,
+        "help": "Die Adresse der OPNsense-Oberfläche.",
+        "example": "https://192.168.1.1"
       },
       {
         "key": "api_key",
-        "label": "API key",
+        "label": "API-Schlüssel",
         "type": "password",
         "secret": true,
-        "required": true
+        "required": true,
+        "help": "In OPNsense unter System › Zugang › Benutzer den Benutzer öffnen und einen API-Schlüssel anlegen. Die heruntergeladene Datei enthält beides, das hier ist die Zeile „key=“."
       },
       {
         "key": "api_secret",
-        "label": "API secret",
+        "label": "API-Geheimnis",
         "type": "password",
         "secret": true,
-        "required": true
+        "required": true,
+        "help": "Die Zeile „secret=“ aus derselben Datei."
       },
       {
         "key": "verify_tls",
@@ -272,7 +275,8 @@
             "value": "60",
             "label": "alle 60 Sekunden"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       }
     ]
   },

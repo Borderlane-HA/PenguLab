@@ -19,16 +19,18 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://pi.hole",
-        "required": true
+        "required": true,
+        "help": "Die Adresse der Pi-hole-Oberfläche ohne „/admin“ am Ende.",
+        "example": "http://192.168.1.2"
       },
       {
         "key": "password",
-        "label": "Application password",
+        "label": "App-Passwort",
         "type": "password",
-        "secret": true
+        "secret": true,
+        "help": "In Pi-hole 6 unter Settings › Web interface / API, dort oben auf „Expert“ schalten und „Configure app password“ wählen. Ohne Zwei-Faktor-Anmeldung geht auch das normale Passwort."
       },
       {
         "key": "verify_tls",
@@ -60,7 +62,8 @@
         "key": "show_controls",
         "label": "Schutz-Steuerung anzeigen",
         "type": "boolean",
-        "default": true
+        "default": true,
+        "help": "Menü an der Kachel, mit dem Administratoren den Schutz pausieren können."
       },
       {
         "key": "show_recent_blocked",
@@ -114,7 +117,8 @@
             "value": "60",
             "label": "alle 60 Sekunden"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       }
     ]
   },

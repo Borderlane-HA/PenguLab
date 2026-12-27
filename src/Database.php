@@ -107,11 +107,19 @@ final class Database
         return $this->pdo->query('SELECT * FROM apps ORDER BY position ASC, name COLLATE NOCASE ASC')->fetchAll();
     }
 
+    /** Dashboard pages in the order of the tabs. */
+    public function dashboards(): array
+    {
+        $this->defaultDashboardId();
+        return array_map(static fn(array $d): array => ['id' => (string)$d['id'], 'name' => (string)$d['name'], 'admin_only' => (bool)$d['admin_only'], 'is_default' => (bool)$d['is_default']],
+            $this->pdo->query('SELECT * FROM dashboards ORDER BY position ASC, created_at ASC, id ASC')->fetchAll());
+    }
+
+    /** All widgets, or only those of one page. */
     public function widgets(?string $dashboardId = null): array
     {
-        $dashboardId ??= $this->defaultDashboardId();
-        $stmt = $this->pdo->prepare('SELECT * FROM widgets WHERE dashboard_id = :dashboard ORDER BY y ASC, x ASC, id ASC');
-        $stmt->execute(['dashboard' => $dashboardId]);
+        $stmt = $this->pdo->prepare('SELECT * FROM widgets' . ($dashboardId !== null ? ' WHERE dashboard_id = :dashboard' : '') . ' ORDER BY y ASC, x ASC, id ASC');
+        $stmt->execute($dashboardId !== null ? ['dashboard' => $dashboardId] : []);
         $rows = $stmt->fetchAll();
         foreach ($rows as &$row) {
             $row['config'] = json_decode((string)$row['config_json'], true) ?: [];
@@ -263,9 +271,29 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     fails INTEGER NOT NULL,
     last_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_status (
+    app_id TEXT PRIMARY KEY,
+    ok INTEGER,
+    fails INTEGER NOT NULL DEFAULT 0,
+    since INTEGER NOT NULL,
+    ms INTEGER,
+    error TEXT NOT NULL DEFAULT '',
+    checked_at INTEGER NOT NULL
+);
 SQL;
         $this->pdo->exec($sql);
-        $this->setMeta('schema_version', '5');
+        $this->addColumn('apps', 'monitor', 'INTEGER NOT NULL DEFAULT 1');
+        $this->addColumn('dashboards', 'position', 'INTEGER NOT NULL DEFAULT 0');
+        $this->addColumn('dashboards', 'admin_only', 'INTEGER NOT NULL DEFAULT 0');
+        $this->setMeta('schema_version', '6');
+    }
+
+    private function addColumn(string $table, string $column, string $definition): void
+    {
+        $has = fn(): bool => in_array($column, array_column($this->pdo->query("PRAGMA table_info($table)")->fetchAll(), 'name'), true);
+        if ($has()) return;
+        try { $this->pdo->exec("ALTER TABLE $table ADD COLUMN $column $definition"); }
+        catch (\PDOException $e) { if (!$has()) throw $e; } // another process was faster
     }
 
     private function migrateDashboardGrid(): void

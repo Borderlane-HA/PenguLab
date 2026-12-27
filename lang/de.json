@@ -106,5 +106,6 @@
   "No valid PenguHub ZIP package was uploaded.": "Es wurde kein gültiges PenguHub-Paket hochgeladen.",
   "Invalid import file.": "Ungültige Importdatei.",
   "Unsupported import format.": "Dieses Importformat wird nicht unterstützt.",
-  "The service accepted the request, but the protection state did not change. Check API permissions and the integration log.": "Der Dienst hat die Anfrage angenommen, den Schutz aber nicht umgeschaltet. Bitte die API-Rechte prüfen."
+  "The service accepted the request, but the protection state did not change. Check API permissions and the integration log.": "Der Dienst hat die Anfrage angenommen, den Schutz aber nicht umgeschaltet. Bitte die API-Rechte prüfen.",
+  "No permission for this dashboard page.": "Keine Berechtigung für diese Seite."
 }

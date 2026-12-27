@@ -9,7 +9,7 @@ declare(strict_types=1);
   </div>
   <div class="ipm-layout">
     <aside class="ipm-panel ipm-side">
-      <div class="ipm-side-head"><strong>Networks</strong><button class="btn small icon-only" id="ipmAddNetworkSmall" title="Netzwerk hinzufügen">+</button></div>
+      <div class="ipm-side-head"><strong>Netze</strong><button class="btn small icon-only" id="ipmAddNetworkSmall" title="Netzwerk hinzufügen">+</button></div>
       <div class="ipm-network-list" id="ipmNetworkList"><div class="widget-loading">Lädt…</div></div>
     </aside>
     <section class="ipm-panel ipm-detail" id="ipmDetail"><div class="ipm-empty"><div><strong>Netzwerk auswählen</strong><span>Links ein Netz wählen oder ein neues anlegen.</span></div></div></section>

@@ -19,17 +19,19 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "Home Assistant URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://homeassistant.local:8123",
-        "required": true
+        "required": true,
+        "help": "Die Adresse, unter der du Home Assistant im Heimnetz öffnest.",
+        "example": "http://192.168.1.10:8123"
       },
       {
         "key": "access_token",
-        "label": "Long-Lived Access Token",
+        "label": "Zugriffstoken",
         "type": "password",
         "secret": true,
-        "required": true
+        "required": true,
+        "help": "In Home Assistant unten links auf deinen Namen klicken, Reiter „Sicherheit“, ganz unten bei „Langlebige Zugriffstoken“ einen erstellen. Er wird nur einmal angezeigt."
       },
       {
         "key": "verify_tls",
@@ -45,12 +47,28 @@
         "type": "select",
         "default": "10",
         "options": [
-          {"value": "5", "label": "alle 5 Sekunden"},
-          {"value": "10", "label": "alle 10 Sekunden"},
-          {"value": "15", "label": "alle 15 Sekunden"},
-          {"value": "30", "label": "alle 30 Sekunden"},
-          {"value": "60", "label": "alle 60 Sekunden"}
-        ]
+          {
+            "value": "5",
+            "label": "alle 5 Sekunden"
+          },
+          {
+            "value": "10",
+            "label": "alle 10 Sekunden"
+          },
+          {
+            "value": "15",
+            "label": "alle 15 Sekunden"
+          },
+          {
+            "value": "30",
+            "label": "alle 30 Sekunden"
+          },
+          {
+            "value": "60",
+            "label": "alle 60 Sekunden"
+          }
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       }
     ]
   },
@@ -61,7 +79,10 @@
       "name": "Home Assistant Entities",
       "description": "Selected sensors, switches, lights and covers in one compact widget.",
       "icon": "home",
-      "defaultSize": [4, 2]
+      "defaultSize": [
+        4,
+        2
+      ]
     }
   ]
 }

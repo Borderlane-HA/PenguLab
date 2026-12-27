@@ -52,7 +52,7 @@ switch ($addonAction) {
 // ---- Administrators ----------------------------------------------------------------------
 require_admin($auth);
 $integration = static function (string $id) use ($penguLab): array {
-    foreach ($penguLab['integrations']->list() as $i) if ($i['id'] === $id) return $i;
+    foreach (OpsStore::sources($penguLab) as $i) if ($i['id'] === $id) return $i;
     throw new RuntimeException('Integration nicht gefunden.');
 };
 
@@ -60,7 +60,7 @@ switch ($addonAction) {
     case 'settings':
         require_method('GET');
         $rows = [];
-        foreach ($penguLab['integrations']->list() as $i) {
+        foreach (OpsStore::sources($penguLab) as $i) {
             $definition = OpsDefinitions::for($penguLab, $i['type']);
             $tools = [];
             foreach ($definition['tools'] as $key => $tool) {
@@ -119,7 +119,7 @@ switch ($addonAction) {
         $entities = $clean($r['entities'], 20);
         foreach ($entities as $entity) if (!preg_match('/^[a-z_]+\.[a-z0-9_]+$/', $entity)) throw new RuntimeException("„{$entity}“ ist keine gültige Entität.");
         $parent = (string)$r['depends_on'];
-        if ($parent !== '' && ($parent === $id || !in_array($parent, array_column($penguLab['integrations']->list(), 'id'), true))) $parent = '';
+        if ($parent !== '' && ($parent === $id || !in_array($parent, array_column(OpsStore::sources($penguLab), 'id'), true))) $parent = '';
         $interval = in_array((int)$r['interval'], OpsStore::INTERVALS, true) ? (int)$r['interval'] : 60;
         $prompt = mb_substr(trim((string)$r['prompt']), 0, 4000);
         // An unchanged default is not stored, so later improvements of it arrive.

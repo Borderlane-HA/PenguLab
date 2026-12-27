@@ -19,28 +19,31 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "REST-API URL",
+        "label": "Adresse der REST-API",
         "type": "url",
         "required": true,
-        "placeholder": "http://iobroker.local:8093"
+        "help": "Die Adresse des Adapters „REST-API“ (rest-api), nicht die der Admin-Oberfläche.",
+        "example": "http://192.168.1.10:8093"
       },
       {
         "key": "username",
-        "label": "API Benutzer (leer bei deaktivierter Authentifizierung)",
-        "type": "text"
+        "label": "Benutzername",
+        "type": "text",
+        "help": "Leer lassen, wenn im Adapter keine Anmeldung aktiv ist."
       },
       {
         "key": "password",
-        "label": "API Passwort",
+        "label": "Passwort",
         "type": "password",
-        "secret": true
+        "secret": true,
+        "help": "Leer lassen, wenn im Adapter keine Anmeldung aktiv ist."
       },
       {
         "key": "state_pattern",
         "label": "Datenpunkt-Filter",
         "type": "text",
-        "default": "0_userdata.0.*",
-        "placeholder": "0_userdata.0.*"
+        "help": "Nur diese Datenpunkte bietet PenguLab an. Das Sternchen steht für alles darunter. Leer lassen für deine eigenen unter 0_userdata.0.",
+        "example": "javascript.0.*"
       },
       {
         "key": "verify_tls",
@@ -76,7 +79,8 @@
             "value": "60",
             "label": "alle 60 Sekunden"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       }
     ]
   },

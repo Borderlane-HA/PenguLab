@@ -49,5 +49,51 @@
     }
     return {position:out,guides};
   }
-  root.PenguLayout={overlap,nearestSlot,reflow,targets,snap};
+  /** Groups nearly equal numbers and maps each one to the most frequent of its group. */
+  function cluster(values,tolerance){
+    const sorted=[...values].sort((a,b)=>a-b),map=new Map();let group=[];
+    const close=()=>{if(!group.length)return;const counts=new Map();for(const v of group)counts.set(v,(counts.get(v)||0)+1);const best=[...counts].sort((a,b)=>b[1]-a[1]||a[0]-b[0])[0][0];for(const v of group)map.set(v,best);group=[];};
+    for(const v of sorted){if(group.length&&v-group[0]>tolerance)close();group.push(v);}close();return map;
+  }
+  /** Aligns edges, evens out sizes of equal tiles and closes gaps. Keeps rows and columns as they are and never overlaps. */
+  function tidy(widgets,cols){
+    let items=widgets.map(w=>({...w}));
+    for(const type of new Set(items.map(w=>w.type)))for(const [size,min] of [['w','minW'],['h','minH']]){
+      const same=items.filter(w=>w.type===type),map=cluster(same.map(w=>w[size]),2);for(const w of same)w[size]=Math.min(size==='w'?cols:Infinity,Math.max(w[min]||1,map.get(w[size])));
+    }
+    // The gap that is used most already, so that a dense dashboard stays dense.
+    const gaps=[1,2,3].map(g=>[g,widgets.reduce((n,a)=>n+widgets.filter(b=>b.y===a.y+a.h+g&&b.x<a.x+a.w&&b.x+b.w>a.x||b.x===a.x+a.w+g&&b.y<a.y+a.h&&b.y+b.h>a.y).length,0)]).sort((a,b)=>b[1]-a[1]||a[0]-b[0]),gap=gaps[0][1]?gaps[0][0]:2;
+    const pass=list=>{
+      const left=cluster(list.map(w=>w.x),3),bands=[];
+      for(const w of [...list].sort((a,b)=>a.y-b.y||a.x-b.x||String(a.id).localeCompare(String(b.id)))){
+        // Tiles that start at about the same height form a row and get one common top edge.
+        const band=bands.at(-1);
+        if(band&&w.y-band[0].y<=3&&!band.some(o=>w.x<o.x+o.w-3&&w.x+w.w>o.x+3))band.push(w);else bands.push([w]);
+      }
+      const done=[];
+      for(const band of bands){
+        band.sort((a,b)=>a.x-b.x);let row=[],edge=0;
+        const flush=()=>{
+          // One common top edge. A tile that was close to the one above it does not leave it for that.
+          const floor=(w,all)=>Math.max(0,...all.filter(o=>o.x<w.x+w.w&&o.x+o.w>w.x).map(o=>o.y+o.h+gap));
+          let rest=row.map(w=>({w,low:floor(w,done),slack:w.y-floor(w,list.filter(o=>o.id!==w.id&&o.y+o.h<=w.y))}));
+          while(rest.length){
+            const top=Math.max(...rest.map(r=>r.low)),stay=r=>r.low===top||top-r.low<=Math.max(4,r.slack+1);
+            done.push(...rest.filter(stay).map(r=>({...r.w,y:top})));rest=rest.filter(r=>!stay(r));
+          }
+          row=[];edge=0;
+        };
+        for(const w of band){
+          const near=left.get(w.x)<=3?0:left.get(w.x);let x=row.length?Math.max(near,edge+gap):near;
+          if(x+w.w>cols){x=cols-w.w;if(row.length&&x<edge)flush();}
+          row.push({...w,x});edge=x+w.w;
+        }
+        flush();
+      }
+      return done;
+    };
+    for(let i=0;i<12;i++){const next=pass(items),same=next.every(n=>{const o=items.find(x=>x.id===n.id);return o.x===n.x&&o.y===n.y;});items=next;if(same)break;}
+    return Object.fromEntries(items.map(w=>[w.id,{id:w.id,x:w.x,y:w.y,w:w.w,h:w.h}]));
+  }
+  root.PenguLayout={overlap,nearestSlot,reflow,targets,snap,tidy};
 })(typeof window==='undefined'?globalThis:window);

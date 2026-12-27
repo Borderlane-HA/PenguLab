@@ -24,7 +24,7 @@ final class OpsChat
         if (!$profile) throw new RuntimeException('Bitte zuerst ein KI-Profil auswählen.');
         if ($profile['model'] === '') throw new RuntimeException('Im KI-Profil fehlt noch das Modell.');
         if (!$profile['live_ok']) throw new RuntimeException('Für dieses Profil fehlt noch die Freigabe, Live-Daten an den Anbieter zu senden.');
-        $known = array_column($ctx['integrations']->list(), 'id');
+        $known = array_column(OpsStore::sources($ctx), 'id');
         $scope = array_values(array_intersect(array_filter($scope, 'is_string'), $known));
         $now = time();
         $p->exec('BEGIN IMMEDIATE');

@@ -14,6 +14,7 @@ $ready = false;
 $reported = '';
 do {
     try {
+        if ($kind === 'collector') PenguLab\AppMonitor::run($ctx);
         if ($ctx['addons']->enabled('penguops')) {
             $pdo = $ctx['db']->pdo();
             if (!$ready) {

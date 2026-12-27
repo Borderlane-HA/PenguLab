@@ -18,17 +18,19 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "Zabbix URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://zabbix.local",
-        "required": true
+        "required": true,
+        "help": "Die Adresse der Zabbix-Oberfläche. Liegt sie in einem Unterordner, gehört er dazu.",
+        "example": "http://192.168.1.10/zabbix"
       },
       {
         "key": "api_token",
-        "label": "API Token",
+        "label": "API-Token",
         "type": "password",
         "secret": true,
-        "required": true
+        "required": true,
+        "help": "In Zabbix unter Benutzer › API-Token anlegen. Der Benutzer dahinter braucht Leserechte für die Hostgruppen, die du sehen willst."
       },
       {
         "key": "verify_tls",
@@ -60,7 +62,8 @@
             "value": "60",
             "label": "alle 60 Sekunden"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       },
       {
         "key": "show_hosts",
@@ -154,19 +157,22 @@
             "value": "5",
             "label": "nur Katastrophe"
           }
-        ]
+        ],
+        "help": "Leichtere Probleme zählen und erscheinen nicht."
       },
       {
         "key": "show_acknowledged",
         "label": "Bestätigte Probleme anzeigen",
         "type": "boolean",
-        "default": true
+        "default": true,
+        "help": "Probleme, die in Zabbix schon jemand bestätigt hat."
       },
       {
         "key": "show_suppressed",
         "label": "Unterdrückte Probleme anzeigen",
         "type": "boolean",
-        "default": false
+        "default": false,
+        "help": "Probleme, die Zabbix wegen einer Wartung ausblendet."
       }
     ]
   },

@@ -122,6 +122,14 @@ CREATE TABLE IF NOT EXISTS ops_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         $p->prepare('INSERT INTO ops_rules VALUES(?,?) ON CONFLICT(integration_id) DO UPDATE SET config_json=excluded.config_json')->execute([$id, json_encode($rules, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
     }
 
+    /** All services PenguOps watches: the integrations and, as one entry, the app tiles. */
+    public static function sources(array $ctx): array
+    {
+        $out = $ctx['integrations']->list();
+        if (AppMonitor::active($ctx['db']->pdo())) $out[] = ['id' => 'apps', 'type' => 'apps', 'name' => 'Apps', 'enabled' => true];
+        return $out;
+    }
+
     public static function timezone(PDO $p): \DateTimeZone
     {
         foreach ([self::settings($p)['timezone'], (string)getenv('TZ'), date_default_timezone_get()] as $name) {
@@ -225,7 +233,7 @@ CREATE TABLE IF NOT EXISTS ops_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         $services = [];
         $history = [];
         $count = ['critical' => 0, 'warning' => 0, 'info' => 0, 'unknown' => 0, 'maintenance' => 0];
-        foreach ($ctx['integrations']->list() as $integration) {
+        foreach (self::sources($ctx) as $integration) {
             $id = $integration['id'];
             if (isset($ctx['auth']) && !$ctx['auth']->canIntegration($id)) continue;
             $r = self::rules($p, $id);

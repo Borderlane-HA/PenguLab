@@ -18,24 +18,27 @@
     "fields": [
       {
         "key": "base_url",
-        "label": "PBS URL",
+        "label": "Adresse",
         "type": "url",
-        "placeholder": "https://pbs.local:8007",
-        "required": true
+        "required": true,
+        "help": "Die Adresse des Proxmox Backup Servers mit Port 8007.",
+        "example": "https://192.168.1.10:8007"
       },
       {
         "key": "username",
-        "label": "API Token ID",
+        "label": "Token-ID",
         "type": "text",
-        "placeholder": "pengulab@pbs!monitoring",
-        "required": true
+        "required": true,
+        "help": "Unter Konfiguration › Zugriffskontrolle › API-Token anlegen und dem Token auf „/“ die Rolle „Audit“ geben. Die ID besteht aus Benutzer, Realm und Token-Name.",
+        "example": "pengulab@pbs!monitoring"
       },
       {
         "key": "token_secret",
-        "label": "API Token Secret",
+        "label": "Token-Geheimnis",
         "type": "password",
         "secret": true,
-        "required": true
+        "required": true,
+        "help": "Zeigt der Backup Server nur einmal an, direkt nach dem Anlegen."
       },
       {
         "key": "verify_tls",
@@ -63,7 +66,8 @@
             "value": "300",
             "label": "alle 5 Minuten"
           }
-        ]
+        ],
+        "help": "So oft holt PenguLab neue Werte, solange das Dashboard offen ist."
       },
       {
         "key": "summary_days",
@@ -83,7 +87,8 @@
             "value": "90",
             "label": "90 Tage"
           }
-        ]
+        ],
+        "help": "So weit zurück werden Aufgaben gezählt."
       },
       {
         "key": "show_backup",

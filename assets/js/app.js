@@ -7,6 +7,8 @@
     boot: null,
     csrf: '',
     view: 'dashboard',
+    page: '',
+    undo: [],
     editMode: false,
     layoutOriginal: null,
     layoutOriginalEngine: null,
@@ -26,6 +28,15 @@
   const t = window.PenguI18n?.t || (text => text);
   const LOCALE = window.PenguI18n?.lang === 'en' ? 'en-GB' : 'de-DE';
 
+  const pages = () => state.boot?.dashboards || [];
+  const currentPage = () => pages().find(p => p.id === state.page) || pages()[0] || null;
+  /** Tiles of the open page. state.boot.widgets holds those of all pages. */
+  const pageWidgets = () => { const id = currentPage()?.id; return (state.boot?.widgets || []).filter(w => !id || !w.dashboard_id || w.dashboard_id === id); };
+  const pageHash = page => page && page.id !== pages()[0]?.id ? `#dashboard/${page.id}` : '#dashboard';
+  const info = (text, example = '') => window.PenguHelp?.button(text, example) || '';
+  /** Same as info(); for functions that use that name themselves. */
+  const help = info;
+  const pageParam = () => currentPage()?.id || '';
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const esc = (value) => String(value ?? '')
@@ -84,11 +95,13 @@
   }
 
   function setViewFromHash() {
-    const raw = location.hash.replace(/^#/, '').split('?')[0] || 'dashboard';
+    const [raw, detail = ''] = (location.hash.replace(/^#/, '').split('?')[0] || 'dashboard').split('/');
     const allowed = ['dashboard','apps','settings'];
     if (isAdmin() || (state.boot?.integrations||[]).length) allowed.push('integrations');
     if (isAdmin()) allowed.push('hub');
     state.view = allowed.includes(raw) ? raw : 'dashboard';
+    state.detail = detail;
+    if (state.view === 'dashboard') state.page = pages().some(p => p.id === detail) ? detail : pages()[0]?.id || '';
     $$('.nav-item').forEach(a => a.classList.remove('active'));
     const nav = $(`.nav-item[href$="#${state.view}"]`); if (nav) nav.classList.add('active');
   }
@@ -99,8 +112,22 @@
 
   function appIcon(app, className = '') {
     const image = app?.image || '';
-    return `<div class="app-icon ${className}">${image ? `<img src="${attr(image)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="app-fallback" style="display:none">${esc(initials(app?.name))}</span>` : `<span class="app-fallback">${esc(initials(app?.name))}</span>`}</div>`;
+    return `<div class="app-icon ${className}">${app?.id?appDot(app.id):''}${image ? `<img src="${attr(image)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="app-fallback" style="display:none">${esc(initials(app?.name))}</span>` : `<span class="app-fallback">${esc(initials(app?.name))}</span>`}</div>`;
   }
+
+  /* ---- Do the apps answer? The background worker checks once a minute. ---- */
+  const appState = id => state.boot?.appStatus?.[id] || null;
+  const appDotView = id => { const s=appState(id);return !s||s.ok===null?null:s.ok?{off:false,text:s.ms!==null?t(`Erreichbar, ${fmt(s.ms)} ms`):t('Erreichbar')}:{off:true,text:t(`Nicht erreichbar seit ${fmtWhen(s.since)} (${t(s.error)})`)}; };
+  function appDot(id) { const v=appDotView(id);return `<span class="app-dot ${v?.off?'off':''}" data-app-dot="${attr(id)}" ${v?`title="${attr(v.text)}" role="img" aria-label="${attr(v.text)}"`:'hidden'} data-no-i18n></span>`; }
+  function paintAppStatus() {
+    for(const dot of $$('[data-app-dot]')){
+      const v=appDotView(dot.dataset.appDot);dot.hidden=!v;if(v){dot.classList.toggle('off',v.off);dot.title=v.text;dot.setAttribute('role','img');dot.setAttribute('aria-label',v.text);}
+      const tile=dot.closest('.app-widget');if(tile){tile.classList.toggle('app-off',!!v?.off);const meta=$('.app-widget-meta',tile);if(meta){meta.dataset.text??=meta.textContent;meta.textContent=v?.off?t('Nicht erreichbar'):meta.dataset.text;meta.classList.toggle('app-off-label',!!v?.off);}}
+    }
+    updateHealth();
+  }
+  async function pollAppStatus() { if(document.hidden||!state.boot||!(state.boot.apps||[]).length)return;try{state.boot.appStatus=(await api('apps/status')).status;paintAppStatus();}catch(_){/* next time */} }
+  setInterval(pollAppStatus,60000);
 
   function groupApps(widget) {
     const ids = Array.isArray(widget?.config?.app_ids) ? widget.config.app_ids.map(String) : [];
@@ -110,12 +137,12 @@
 
   function groupMiniIcon(app) {
     const image = app?.image || '';
-    return `<span class="app-group-mini-icon">${image ? `<img src="${attr(image)}" alt="" onerror="this.style.display='none'"><span>${esc(initials(app?.name))}</span>` : `<span>${esc(initials(app?.name))}</span>`}</span>`;
+    return `<span class="app-group-mini-icon">${app?.id?appDot(app.id):''}${image ? `<img src="${attr(image)}" alt="" onerror="this.style.display='none'"><span>${esc(initials(app?.name))}</span>` : `<span>${esc(initials(app?.name))}</span>`}</span>`;
   }
 
   function groupedAppIds(exceptWidgetId = '') {
     const ids = new Set();
-    for (const widget of state.boot?.widgets || []) {
+    for (const widget of pageWidgets()) {
       if (widget.type !== 'app-group' || widget.id === exceptWidgetId) continue;
       for (const id of widget.config?.app_ids || []) ids.add(String(id));
     }
@@ -126,10 +153,10 @@
     try {
       const data = await api('bootstrap');
       state.boot = data; state.csrf = data.csrf || '';
-      applyTheme(data.settings?.theme || 'system');
       setViewFromHash();
       render();
       setupGlobalSearch();
+      if (new URL(location.href).searchParams.get('kiosk') === '1') enterKiosk(false);
       if (new URL(location.href).searchParams.get('search') === '1') {
         const clean = location.pathname + location.hash;
         history.replaceState(null, '', clean);
@@ -172,14 +199,14 @@
 
   function layoutSnapshot() {
     const out = {};
-    for (const w of state.boot?.widgets || []) out[w.id] = {x:w.x,y:w.y,w:w.w,h:w.h,config:cloneConfig(w.config)};
+    for (const w of pageWidgets()) out[w.id] = {x:w.x,y:w.y,w:w.w,h:w.h,config:cloneConfig(w.config)};
     return out;
   }
 
   function beginLayoutEdit() {
     state.layoutOriginal = layoutSnapshot();
     state.layoutOriginalEngine = state.boot?.settings?.layout_engine || 'legacy24';
-    state.layoutDirty = false;
+    state.layoutDirty = false; state.undo = [];
     if (!isPhoneEditor() && !isCanvasLayout()) migrateRenderedLayoutToCanvas();
     state.editMode = true;
     renderDashboard();
@@ -188,7 +215,7 @@
   function migrateRenderedLayoutToCanvas() {
     const grid=$('#dashboardGrid'); if(!grid) return;
     const gridRect=grid.getBoundingClientRect();
-    for(const widget of state.boot?.widgets||[]){
+    for(const widget of pageWidgets()){
       const el=grid.querySelector(`[data-widget-id="${CSS.escape(widget.id)}"]`); if(!el) continue;
       const r=el.getBoundingClientRect();
       widget.x=snapUnit(r.left-gridRect.left);
@@ -202,7 +229,7 @@
 
   function discardLayoutEdit({renderAfter=true} = {}) {
     if (state.layoutOriginal) {
-      for (const widget of state.boot?.widgets || []) {
+      for (const widget of pageWidgets()) {
         const original = state.layoutOriginal[widget.id];
         if (original) { Object.assign(widget, {x:original.x,y:original.y,w:original.w,h:original.h}); widget.config=cloneConfig(original.config); }
       }
@@ -220,7 +247,7 @@
     if (!state.layoutDirty) { discardLayoutEdit(); return; }
     const button=$('#saveLayoutBtn');if(button){button.disabled=true;button.textContent='Speichert…';}
     try {
-      const d=await api('widgets/layout',{body:{engine:isCanvasLayout()?'canvas8':'legacy24',widgets:(state.boot.widgets||[]).map(({id,x,y,w,h,config})=>({id,x,y,w,h,config:cloneConfig(config)}))}});
+      const d=await api('widgets/layout',{body:{engine:isCanvasLayout()?'canvas8':'legacy24',widgets:pageWidgets().map(({id,x,y,w,h,config})=>({id,x,y,w,h,config:cloneConfig(config)}))}});
       if(d.settings)state.boot.settings=d.settings;
       state.boot.widgets=d.widgets;
       state.layoutOriginal=null;state.layoutOriginalEngine=null;state.layoutDirty=false;state.editMode=false;
@@ -238,17 +265,28 @@
     // renderDashboard() is also called directly while entering/leaving layout edit mode.
     // Keep the body state in sync so drag handles, delete buttons and resize grips are visible.
     document.body.classList.toggle('editing', state.editMode);
-    const widgets = state.boot.widgets || [];
+    const widgets = pageWidgets();
     const title = state.boot.settings?.dashboard_title || 'My Homelab';
+    const fullButton='<button class="btn icon-only" id="kioskBtn" title="Vollbild, zum Beispiel für ein Wandtablet" aria-label="Vollbild">⛶</button>';
     const dashboardActions=isAdmin()?(state.editMode
-      ? `<button class="btn" id="cancelLayoutBtn">Abbrechen</button><button class="btn primary" id="saveLayoutBtn">Speichern</button>`
-      : `<button class="btn" id="editLayoutBtn">Layout bearbeiten</button><button class="btn primary" id="addWidgetBtn">+ Widget</button>`):'';
-    const editHint=state.editMode?(isPhoneEditor()?'<span class="edit-mode-pill">Bearbeitungsmodus</span> Kachel halten und vertikal verschieben · App auf App halten = Gruppe · Größe über ↕ ändern.':'<span class="edit-mode-pill">Bearbeitungsmodus</span> Frei verschieben und skalieren · Kanten & Größen magnetisch · Alt: ohne Magnet · Pfeiltasten: 8 px · App auf App halten = Gruppe.'):'Dashboard-Widgets lassen sich über „Layout bearbeiten“ frei anordnen.';
-    appRoot.innerHTML = pageHead('Control Center', title, 'Apps, Services und Homelab-Status an einem Ort.', dashboardActions) + (isAdmin()?`<div class="dashboard-toolbar"><span class="edit-hint">${state.editMode?editHint:esc(editHint)}</span></div>`:'') +
+      ? `${isPhoneEditor()?'':`<button class="btn" id="undoLayoutBtn" title="Strg + Z" ${state.undo.length?'':'disabled'}>Rückgängig</button><button class="btn" id="tidyLayoutBtn" title="Richtet Kanten, Größen und Abstände aneinander aus">Aufräumen</button>`}<button class="btn" id="cancelLayoutBtn">Abbrechen</button><button class="btn primary" id="saveLayoutBtn">Speichern</button>`
+      : `${fullButton}${pages().length>1?'':'<button class="btn" id="managePagesBtn">+ Seite</button>'}<button class="btn" id="editLayoutBtn">Layout bearbeiten</button><button class="btn primary" id="addWidgetBtn">+ Widget</button>`):fullButton;
+    const many=pages().length>1,page=currentPage();
+    const tabs=many?`<nav class="page-tabs" aria-label="Seiten">${pages().map(p=>`<a href="${attr(pageHash(p))}" class="${p.id===page?.id?'active':''}" ${p.id===page?.id?'aria-current="page"':''} data-page="${attr(p.id)}" data-no-i18n>${esc(p.name)}</a>`).join('')}${isAdmin()&&!state.editMode?`<button type="button" id="managePagesBtn">Seiten bearbeiten</button>`:''}</nav>`:'';
+    const editHint=state.editMode?(isPhoneEditor()?'<span class="edit-mode-pill">Bearbeitungsmodus</span> Kachel halten und vertikal verschieben · App auf App halten = Gruppe · Größe über ↕ ändern.':'<span class="edit-mode-pill">Bearbeitungsmodus</span> Frei verschieben und skalieren · Kanten & Größen magnetisch · Alt: ohne Magnet · Pfeiltasten: 8 px · App auf App halten = Gruppe.'):'';
+    appRoot.innerHTML = pageHead('Control Center', title, 'Apps, Services und Homelab-Status an einem Ort.', dashboardActions) + (tabs||state.editMode?`<div class="dashboard-toolbar">${tabs}${state.editMode?`<span class="edit-hint">${editHint}</span>`:''}</div>`:'') +
     `<div class="dashboard-grid ${isCanvasLayout()?'canvas-layout':''}" id="dashboardGrid" style="${isCanvasLayout()?`--canvas-height:${canvasHeightPx(widgets)}px`:''}">${widgets.length ? widgets.map(widgetShell).join('') : `<div class="empty-dashboard"><h3>Dein Dashboard ist bereit</h3><p>${isAdmin()?'Füge Apps, Statuskarten, RSS oder Add-on-Widgets hinzu.':'Für deinen Benutzer sind noch keine Dashboard-Widgets freigegeben.'}</p>${isAdmin()?'<button class="btn primary" id="emptyAddWidget">+ Erstes Widget</button>':''}</div>`}</div>`;
 
     $('#editLayoutBtn')?.addEventListener('click', beginLayoutEdit);
     $('#cancelLayoutBtn')?.addEventListener('click', ()=>discardLayoutEdit());
+    $('#undoLayoutBtn')?.addEventListener('click', undoLayout);
+    $('#tidyLayoutBtn')?.addEventListener('click', tidyLayout);
+    $('#managePagesBtn')?.addEventListener('click', ()=>pages().length>1?openPagesModal():openPageModal());
+    $('#kioskBtn')?.addEventListener('click', ()=>enterKiosk(true));
+    // Changes to the layout are not saved yet: ask before leaving the page.
+    $$('[data-page]',appRoot).forEach(a=>a.addEventListener('click',e=>{if(state.editMode&&state.layoutDirty&&!confirm(t('Die Änderungen am Layout sind noch nicht gespeichert. Trotzdem wechseln?')))e.preventDefault();}));
+    $('.page-tabs a.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    fitKiosk();
     $('#saveLayoutBtn')?.addEventListener('click', commitLayoutEdit);
     $('#addWidgetBtn')?.addEventListener('click', openWidgetPicker);
     $('#emptyAddWidget')?.addEventListener('click', ()=>isAdmin()&&openWidgetPicker());
@@ -257,13 +295,16 @@
       try { const d = await api('widgets/delete', {body:{id:btn.dataset.id}}); state.boot.widgets = d.widgets; renderDashboard(); } catch(err){ toast(err.message,'error'); }
     }));
     $$('.widget-settings', appRoot).forEach(btn => btn.addEventListener('click', e => {
-      e.stopPropagation(); const widget=(state.boot.widgets||[]).find(w=>w.id===btn.dataset.id); if(widget) openWidgetSettings(widget);
+      e.stopPropagation(); const widget=pageWidgets().find(w=>w.id===btn.dataset.id); if(widget) openWidgetSettings(widget);
+    }));
+    $$('.widget-move', appRoot).forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation(); window.PenguMenu.open(btn, pages().filter(p => p.id !== currentPage()?.id).map(p => ({label: p.name, run: () => moveToPage(btn.dataset.id, p)})));
     }));
     $$('.widget-font-btn', appRoot).forEach(btn => btn.addEventListener('click', e => {
-      e.stopPropagation(); const widget=(state.boot.widgets||[]).find(w=>w.id===btn.dataset.id); if(widget) openWidgetFont(widget,btn);
+      e.stopPropagation(); const widget=pageWidgets().find(w=>w.id===btn.dataset.id); if(widget) openWidgetFont(widget,btn);
     }));
     $$('.widget-mobile-size', appRoot).forEach(btn => btn.addEventListener('click', e => {
-      e.stopPropagation(); const widget=(state.boot.widgets||[]).find(w=>w.id===btn.dataset.id); if(widget) openMobileSizeSettings(widget);
+      e.stopPropagation(); const widget=pageWidgets().find(w=>w.id===btn.dataset.id); if(widget) openMobileSizeSettings(widget);
     }));
     for(const widget of widgets){
       const body=$(`[data-widget-body="${CSS.escape(widget.id)}"]`,appRoot);
@@ -286,7 +327,7 @@
     const groupSizeClass = widget.type === 'app-group' ? ((visualWidth < 135 || visualHeight < 110) ? 'app-group-sm' : (visualWidth > 220 && visualHeight > 150 ? 'app-group-lg' : 'app-group-md')) : '';
     const haCount = ['homeassistant-entities','automation-entities'].includes(widget.type) ? (Array.isArray(widget.config?.entity_ids) ? widget.config.entity_ids.length : 0) : 0;
     const haSizeClass = ['homeassistant-entities','automation-entities'].includes(widget.type) ? `${haCount===1?'ha-widget-single ':''}${visualWidth<150?'ha-widget-xs ':''}${haCount>=4||visualWidth<280?'ha-widget-dense':''}`.trim() : '';
-    const settingsButton = isAdmin() && ['app','app-group','homeassistant-entities','automation-entities','integration-summary'].includes(widget.type) ? `<button class="widget-mini-btn widget-settings" data-id="${attr(widget.id)}" title="Einstellungen">⚙</button>` : '';
+    const settingsButton = isAdmin() && ['app','app-group','homeassistant-entities','automation-entities','integration-summary','heading','note'].includes(widget.type) ? `<button class="widget-mini-btn widget-settings" data-id="${attr(widget.id)}" title="Einstellungen">⚙</button>` : '';
     const mobileSize = ['small','medium','large'].includes(String(widget.config?.mobile_size||'')) ? String(widget.config.mobile_size) : 'auto';
     const phoneSizeButton = isAdmin() ? `<button class="widget-mini-btn widget-mobile-size" data-id="${attr(widget.id)}" title="Größe auf Mobilgeräten">↕</button>` : '';
     const fontButton = isAdmin() ? `<button class="widget-mini-btn widget-font-btn" data-id="${attr(widget.id)}" title="Schriftgröße">Aa</button>` : '';
@@ -295,10 +336,10 @@
     // Older PenguLab versions stored the automatically generated integration name in widget.title.
     // Treat that value as a default title, not as a user-defined custom title.
     const hasCustomTitle = !!storedTitle && !(widget.type === 'integration-summary' && storedTitle === generatedTitle) && !(widget.type === 'clock' && storedTitle === generatedTitle);
-    const autoCompactHeadTypes = ['homeassistant-entities','automation-entities','integration-summary','clock'];
-    const hideHead = autoCompactHeadTypes.includes(widget.type) && !hasCustomTitle;
+    const autoCompactHeadTypes = ['heading','homeassistant-entities','automation-entities','integration-summary','clock'];
+    const hideHead = autoCompactHeadTypes.includes(widget.type) && (!hasCustomTitle || widget.type === 'heading');
     const head = hideHead ? '' : `<div class="widget-head"><span class="widget-title">${esc(title)}</span></div>`;
-    const controls = isAdmin()?`<div class="widget-editor-controls"><span class="widget-drag-handle" title="Verschieben">⠿</span><div class="widget-menu">${settingsButton}${fontButton}${phoneSizeButton}<button class="widget-mini-btn widget-geometry" data-id="${attr(widget.id)}" title="Position und Größe">↔</button><button class="widget-mini-btn widget-remove" data-id="${attr(widget.id)}" title="Entfernen">×</button></div></div><span class="widget-resize" title="Größe ändern"></span>`:'';
+    const controls = isAdmin()?`<div class="widget-editor-controls"><span class="widget-drag-handle" title="Verschieben">⠿</span><div class="widget-menu">${settingsButton}${fontButton}${phoneSizeButton}${pages().length>1?`<button class="widget-mini-btn widget-move" data-id="${attr(widget.id)}" title="Auf andere Seite verschieben">⇢</button>`:''}<button class="widget-mini-btn widget-geometry" data-id="${attr(widget.id)}" title="Position und Größe">↔</button><button class="widget-mini-btn widget-remove" data-id="${attr(widget.id)}" title="Entfernen">×</button></div></div><span class="widget-resize" title="Größe ändern"></span>`:'';
     return `<section class="widget ${typeClass} ${sizeClass} ${groupSizeClass} ${haSizeClass} mobile-size-${mobileSize} ${hideHead?'widget-no-head':''}" data-widget-id="${attr(widget.id)}" style="--x:${Number(widget.x)||0};--y:${Number(widget.y)||0};--w:${Number(widget.w)||3};--h:${Number(widget.h)||8};--cx:${Number(widget.x)||0};--cy:${Number(widget.y)||0};--cw:${Number(widget.w)||3};--ch:${Number(widget.h)||8};--mobile-order:${mobileOrderOf(widget)};--wfs:${widgetScale(widget)}">
       ${head}
       <div class="widget-body" data-widget-body="${attr(widget.id)}"><div class="widget-loading">Lädt…</div></div>${controls}
@@ -312,6 +353,7 @@
     if (widget.type === 'app-group') return widget.title || 'Apps';
     if (widget.type === 'clock') return 'Zeit';
     if (widget.type === 'note') return 'Notiz';
+    if (widget.type === 'heading') return 'Überschrift';
     if (widget.type === 'rss') return 'News';
     if (widget.type === 'penguops-health') return 'PenguOps';
     if (widget.type === 'ipmanager-summary') return 'IP Manager';
@@ -340,7 +382,7 @@
   /** Browsers pause hidden tabs. Catch up at once instead of showing old values until the next tick. */
   function refreshDueWidgets() {
     if(document.hidden||state.view!=='dashboard'||state.interactionActive||!state.boot)return;
-    for(const widget of state.boot.widgets||[]){
+    for(const widget of pageWidgets()){
       const ms=widgetRefreshMs(widget);
       if(ms&&Date.now()-(state.widgetLoadedAt.get(widget.id)||0)>=ms)loadOneWidget(widget,true);
     }
@@ -356,7 +398,7 @@
       },ms);
       state.widgetRefreshTimers.set(widget.id,timer);
     };
-    for(const widget of state.boot.widgets||[]){
+    for(const widget of pageWidgets()){
       const body=$(`[data-widget-body="${CSS.escape(widget.id)}"]`);
       const remote=isRemote(widget),every=widgetRefreshMs(widget);
       if(!body?.querySelector('.widget-loading')&&widget.type!=='clock'){
@@ -392,6 +434,7 @@
       if(widget.type==='app'){renderWidgetData(body,widget,{kind:'app',app:(state.boot.apps||[]).find(a=>String(a.id)===String(widget.config?.app_id))||null});return;}
       if(widget.type==='app-group'){renderWidgetData(body,widget,{kind:'app-group',apps:groupApps(widget),title:widget.title||'Apps'});return;}
       if(widget.type==='clock'){renderClock(body,widget.id);return;}
+      if(widget.type==='heading'){body.innerHTML=`<div class="heading-widget" data-no-i18n><span>${esc(widget.title||'…')}</span></div>`;return;}
       if(widget.type==='note'){body.innerHTML=`<div class="note-widget">${esc(widget.config?.text||t('Noch keine Notiz.'))}</div>`;scheduleFit();return;}
       const result=await api('widgets/data',{params:{id:widget.id},signal:controller.signal});
       if(generation===state.widgetGeneration&&body.isConnected&&!state.interactionActive){state.widgetLoadedAt.set(widget.id,Date.now());renderWidgetData(body,widget,result.data||{});}
@@ -431,8 +474,11 @@
   function setWidgetHealth(widget,value){if(!isRemote(widget)||state.widgetHealth.get(widget.id)===value)return;state.widgetHealth.set(widget.id,value);updateHealth();}
   function updateHealth() {
     const label=$('#healthText');if(!label)return;
-    const remote=(state.boot?.widgets||[]).filter(isRemote),offline=new Set(),known=remote.filter(w=>state.widgetHealth.has(w.id));
+    const remote=pageWidgets().filter(isRemote),offline=new Set(),known=remote.filter(w=>state.widgetHealth.has(w.id));
     for(const w of known)if(state.widgetHealth.get(w.id)==='offline')offline.add(w.title||widgetTitle(w));
+    const pageApps=pageWidgets().flatMap(w=>w.type==='app'?[String(w.config?.app_id)]:w.type==='app-group'?(w.config?.app_ids||[]).map(String):[]),checked=pageApps.filter(id=>(appState(id)?.ok??null)!==null);
+    for(const id of checked)if(appState(id).ok===false)offline.add((state.boot.apps||[]).find(a=>String(a.id)===id)?.name||'App');
+    if(checked.length)known.push(...checked);
     const names=[...offline],text=names.length?(names.length===1?`${names[0]} offline`:`${names.length} Dienste offline`):known.length?'Alle Dienste erreichbar':remote.length?'Prüfe Dienste…':'PenguLab bereit';
     if(label.textContent!==text)label.textContent=text;
     const pill=label.closest('.health-pill');if(!pill)return;
@@ -457,7 +503,7 @@
   function fitWidgets(){
     if(state.view!=='dashboard')return;
     const ui=window.PenguFont?.scale||1,items=[];
-    for(const widget of state.boot?.widgets||[]){
+    for(const widget of pageWidgets()){
       const el=$(`[data-widget-id="${CSS.escape(widget.id)}"]`,appRoot),body=el&&$('.widget-body',el);if(!body)continue;
       const target=ui*widgetScale(widget);
       if(target<=1){el.style.removeProperty('--fit');el.classList.remove('text-large');el.dataset.fit='1';continue;}
@@ -530,6 +576,7 @@
       const requested = widget.config?.layout || 'auto';
       const layout = requested === 'auto' ? (widget.w <= 2 ? 'vertical' : (widget.h >= 8 && widget.w <= 3 ? 'vertical' : 'horizontal')) : requested;
       body.innerHTML = `<a class="app-widget app-widget-${size} app-layout-${attr(layout)}" href="${attr(app.url)}" target="_blank" rel="noopener" title="${attr(app.name)} öffnen">${appIcon(app)}<div class="app-widget-copy"><div class="app-widget-name">${esc(app.name)}</div><div class="app-widget-meta">${esc(app.category || hostOf(app.url))}</div></div><span class="app-widget-open" aria-hidden="true">↗</span></a>`;
+      paintAppStatus();
       body.querySelector('.app-widget')?.addEventListener('click', e=>{if(state.editMode){e.preventDefault();e.stopPropagation();}});
       return;
     }
@@ -653,7 +700,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     for(const id of selected)if(!entities.some(e=>e.entity_id===id))entities.push({entity_id:id,name:id,domain:'sensor',state:'unavailable'});
     const display=existingWidget?.config?.display||'auto';const showIcons=existingWidget?.config?.show_icons!==false;const showControls=existingWidget?.config?.show_controls!==false;
     const entityRows=entities.map(e=>`<label class="ha-picker-row" data-ha-search="${attr(`${e.name} ${e.entity_id} ${e.domain}`.toLowerCase())}"><input type="checkbox" data-ha-pick="${attr(e.entity_id)}" ${selected.has(e.entity_id)?'checked':''}><span class="ha-picker-icon">${haIconSvg(e)}</span><span class="ha-picker-copy"><strong>${esc(e.name)}</strong><small>${esc(e.entity_id)} · ${esc(haStateLabel(e))}</small></span><span class="ha-picker-domain">${esc(e.domain)}</span></label>`).join('');
-    showModal(existingWidget?`${service} Widget bearbeiten`:`${service} Widget`,automation?'Bis zu 8 Datenpunkte auswählen. Schreibbare Werte können gesteuert werden.':'Bis zu 8 Sensoren, Schalter, Lichter oder Cover auswählen.',`<div class="field-row"><label>Titel (optional)</label><input id="haWidgetTitle" value="${attr(existingWidget?.title||'') }" placeholder="PV & Energie"></div><div class="form-grid"><div class="field-row"><label>Darstellung</label><select id="haWidgetDisplay"><option value="auto" ${display==='auto'?'selected':''}>Automatisch</option><option value="tiles" ${display==='tiles'?'selected':''}>Kacheln</option><option value="compact" ${display==='compact'?'selected':''}>Kompakt</option></select></div><div class="field-row"><label>Entitäten suchen</label><input id="haEntitySearch" placeholder="Batterie, PV, light…"></div></div><div class="ha-picker-options"><label><input id="haShowIcons" type="checkbox" ${showIcons?'checked':''}> Icons anzeigen</label><label><input id="haShowControls" type="checkbox" ${showControls?'checked':''}> Steuerung anzeigen</label><span id="haSelectedCount">${selected.size}/8 ausgewählt</span></div><div class="ha-picker-list">${entityRows||'<div class="widget-loading">Keine unterstützten Entitäten gefunden.</div>'}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveHaWidget">${existingWidget?'Speichern':'Hinzufügen'}</button>`,modal=>{
+    showModal(existingWidget?`${service} Widget bearbeiten`:`${service} Widget`,automation?'Bis zu 8 Datenpunkte auswählen. Schreibbare Werte können gesteuert werden.':'Bis zu 8 Sensoren, Schalter, Lichter oder Cover auswählen.',`<div class="field-row"><label>Titel${info('Freiwillig. Steht oben auf der Kachel.','PV und Energie')}</label><input id="haWidgetTitle" value="${attr(existingWidget?.title||'') }"></div><div class="form-grid"><div class="field-row"><label>Darstellung</label><select id="haWidgetDisplay"><option value="auto" ${display==='auto'?'selected':''}>Automatisch</option><option value="tiles" ${display==='tiles'?'selected':''}>Kacheln</option><option value="compact" ${display==='compact'?'selected':''}>Kompakt</option></select></div><div class="field-row"><label>Entitäten suchen${info('Sucht in Name, Kennung und Art, zum Beispiel „light“ für alle Lichter.')}</label><input id="haEntitySearch" type="search"></div></div><div class="ha-picker-options"><label><input id="haShowIcons" type="checkbox" ${showIcons?'checked':''}> Icons anzeigen</label><label><input id="haShowControls" type="checkbox" ${showControls?'checked':''}> Steuerung anzeigen</label><span id="haSelectedCount">${selected.size}/8 ausgewählt</span></div><div class="ha-picker-list">${entityRows||'<div class="widget-loading">Keine unterstützten Entitäten gefunden.</div>'}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveHaWidget">${existingWidget?'Speichern':'Hinzufügen'}</button>`,modal=>{
       const search=$('#haEntitySearch',modal),count=$('#haSelectedCount',modal);const checks=$$('[data-ha-pick]',modal);
       const updateCount=()=>{const n=checks.filter(c=>c.checked).length;count.textContent=`${n}/8 ausgewählt`;checks.forEach(c=>c.disabled=!c.checked&&n>=8)};
       checks.forEach(c=>c.onchange=updateCount);updateCount();
@@ -714,8 +761,10 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       const metrics=showStats?`<div class="metric-grid dns-metrics dns-metrics-${metricItems.length}" style="--dns-columns:${Math.max(1,metricItems.length)}">${metricItems.map(([label,value])=>`<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(String(value))}</div></div>`).join('')}</div>`:'';
       const recentRows=Array.isArray(summary.recent_blocked)?summary.recent_blocked:[];
       const recent=showRecent?`<div class="recent-blocked"><div class="recent-blocked-head"><span>Letzte Blockierungen</span>${summary.recent_blocked_error?'<small>Query-Log nicht verfügbar</small>':''}</div>${recentRows.length?recentRows.map(row=>`<div class="recent-blocked-row"><span class="recent-blocked-domain" title="${attr(row.domain||'')}">${esc(row.domain||'')}</span><span class="recent-blocked-time">${esc(fmtTime(row.time))}</span></div>`).join(''):`<div class="recent-blocked-empty">${summary.recent_blocked_error?'Keine Daten verfügbar.':'Noch keine Blockierungen im geladenen Zeitraum.'}</div>`}</div>`:'';
-      const controls=showControls?`<div class="service-actions"><button class="service-action ${active?'':'primary'}" data-integration-action="protection_enable" ${active?'disabled':''}>Fortsetzen</button><button class="service-action" data-integration-action="protection_pause_300">5 Min Pause</button><button class="service-action danger" data-integration-action="protection_disable" ${!active?'disabled':''}>Anhalten</button></div>`:'';
-      return `<div class="dns-widget"><div class="service-heading"><span class="status-dot ${active?'':'paused'}"></span><span class="service-name">${esc(integration.name)}</span><span class="service-state ${active?'active':'paused'}">${active?'Schutz aktiv':'Schutz pausiert'}</span></div>${metrics}${graph}${recent}${controls}</div>`;
+      // Pausing is rare and easily hit by accident, so it is in the menu. Resuming stays visible.
+      const controls=showControls&&!active?`<div class="service-actions"><button class="service-action primary" data-integration-action="protection_enable">Schutz fortsetzen</button></div>`:'';
+      const menuButton=showControls&&active?`<button type="button" class="tile-menu-btn" data-dns-menu aria-haspopup="menu" aria-expanded="false" title="Schutz pausieren" aria-label="Schutz pausieren">⋯</button>`:'';
+      return `<div class="dns-widget"><div class="service-heading"><span class="status-dot ${active?'':'paused'}"></span><span class="service-name">${esc(integration.name)}</span><span class="service-state ${active?'active':'paused'}">${active?'Schutz aktiv':'Schutz pausiert'}</span>${menuButton}</div>${metrics}${graph}${recent}${controls}</div>`;
     }
     if (type === 'opnsense') {
       const cfg=integration.config||{}, metrics=[];
@@ -819,11 +868,9 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   }
 
   function bindIntegrationActions(body, widget, integration) {
-    $$('[data-integration-action]', body).forEach(button => button.addEventListener('click', async e => {
-      e.preventDefault(); e.stopPropagation();
-      const action = button.dataset.integrationAction;
+    const runAction = async (action, button) => {
       const label = button.textContent;
-      $$('[data-integration-action]', body).forEach(b => b.disabled = true);
+      $$('[data-integration-action],[data-dns-menu]', body).forEach(b => b.disabled = true);
       button.textContent = '…';
       try {
         const result = await api('integrations/action', {body:{id:integration.id, action}});
@@ -835,12 +882,14 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
         button.textContent = label;
         await loadOneWidget(widget, true);
       }
-    }));
+    };
+    $$('[data-integration-action]', body).forEach(button => button.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); runAction(button.dataset.integrationAction, button); }));
+    $('[data-dns-menu]', body)?.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (state.editMode) return; const button = e.currentTarget; window.PenguMenu.open(button, [{label:'5 Minuten pausieren',run:()=>runAction('protection_pause_300',button)},{label:'Anhalten, bis ich fortsetze',danger:true,run:()=>runAction('protection_disable',button)}]); });
   }
 
   function enableGridInteractions() {
     const grid = $('#dashboardGrid'); if (!grid) return;
-    const widgets = state.boot.widgets || [];
+    const widgets = pageWidgets();
     if (isPhoneEditor()) { enableMobileGridInteractions(grid, widgets); return; }
     $$('.widget-geometry',grid).forEach(b=>b.onclick=()=>openGeometryModal(widgets.find(w=>w.id===b.dataset.id)));
     $$('.widget', grid).forEach(el => {
@@ -906,8 +955,9 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up,{once:true});
   }
 
-  function canvasMinW(widget){ return ['app','app-group','homeassistant-entities','automation-entities'].includes(widget?.type) ? 11 : 20; }
-  function canvasMinH(widget){ return ['app','app-group','homeassistant-entities','automation-entities'].includes(widget?.type) ? 9 : 11; }
+  const SMALL_WIDGETS=['app','app-group','homeassistant-entities','automation-entities'];
+  function canvasMinW(widget){ return widget?.type==='heading'||SMALL_WIDGETS.includes(widget?.type) ? 11 : 20; }
+  function canvasMinH(widget){ return widget?.type==='heading' ? 4 : SMALL_WIDGETS.includes(widget?.type) ? 9 : 11; }
   function canvasCols(grid){ return Math.max(1,Math.floor(grid.getBoundingClientRect().width/CANVAS_SNAP)); }
   function canvasHeightPx(widgets){
     if(!isCanvasLayout()) return 240;
@@ -926,6 +976,19 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     el.style.setProperty('--cx',w.x);el.style.setProperty('--cy',w.y);el.style.setProperty('--cw',w.w);el.style.setProperty('--ch',w.h);
     el.style.setProperty('--mobile-order',mobileOrderOf(w));if(isPhoneEditor())el.style.order=String(mobileOrderOf(w));
   }
+  function pushUndo(snapshot){state.undo.push(snapshot);if(state.undo.length>40)state.undo.shift();const b=$('#undoLayoutBtn');if(b)b.disabled=false;}
+  function undoLayout(){
+    const last=state.undo.pop();if(!last||!state.editMode)return;
+    for(const w of pageWidgets()){const p=last[w.id];if(p){Object.assign(w,{x:p.x,y:p.y,w:p.w,h:p.h});w.config=cloneConfig(p.config);}}
+    state.layoutDirty=true;renderDashboard();
+  }
+  function tidyLayout(){
+    const grid=$('#dashboardGrid'),widgets=pageWidgets(),before=layoutSnapshot(),cols=canvasCols(grid);
+    const next=PenguLayout.tidy(widgets.map(w=>({id:w.id,type:w.type,x:w.x,y:w.y,w:w.w,h:w.h,minW:canvasMinW(w),minH:canvasMinH(w)})),cols);
+    if(!layoutChangedFrom(next,widgets)){toast('Ist schon aufgeräumt.');return;}
+    pushUndo(before);applyPositionMap(next,widgets,grid);markLayoutDirty();scheduleFit();
+  }
+  document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&state.editMode&&!e.target.closest('input,textarea,select')&&!$('#modalBackdrop')){e.preventDefault();undoLayout();}});
   function markLayoutDirty(){state.layoutDirty=true;const btn=$('#saveLayoutBtn');if(btn)btn.disabled=false;}
   function positionSnapshot(widgets){const out={};for(const w of widgets||[])out[w.id]={id:w.id,x:w.x,y:w.y,w:w.w,h:w.h};return out;}
   function applyPositionMap(map,widgets,grid){
@@ -950,7 +1013,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   function startCanvasGesture(ev,el,widget,grid,resize){
     if(ev.button!==undefined&&ev.button!==0)return;
     ev.preventDefault();ev.stopPropagation();state.cancelInteraction?.();
-    const widgets=state.boot.widgets||[],base=positionSnapshot(widgets),m=gridMetrics(grid),original=base[widget.id],dirtyBefore=state.layoutDirty;
+    const before=layoutSnapshot(),widgets=pageWidgets(),base=positionSnapshot(widgets),m=gridMetrics(grid),original=base[widget.id],dirtyBefore=state.layoutDirty;
     const refs=PenguLayout.targets(base,widget.id),locks={};
     const scrollX=window.scrollX,scrollY=window.scrollY;
     grid._widgetElements=new Map($$('.widget',grid).map(n=>[n.dataset.widgetId,n]));
@@ -984,7 +1047,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       else if(group){await applyAppGrouping(widget,group,base,widgets,grid,dirtyBefore);}
       else { // A short hover must still resolve collisions before saving.
         applyPositionMap(reflowPreview(widget.id,{x:widget.x,y:widget.y,w:widget.w,h:widget.h},base,widgets,m.cols),widgets,grid);
-        if(layoutChangedFrom(base,widgets))markLayoutDirty();
+        if(layoutChangedFrom(base,widgets)){pushUndo(before);markLayoutDirty();}
       }
       delete grid._widgetElements;
     };
@@ -999,7 +1062,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       $('#applyGeometry',modal).onclick=()=>{
         const p={...widget};for(const k of ['x','y','w','h']){const value=Number($(`#geometry-${k}`,modal).value);if(!Number.isFinite(value))return;p[k]=Math.round(value/8);}
         p.w=Math.max(canvasMinW(widget),Math.min(canvasCols(grid),512,p.w));p.h=Math.max(canvasMinH(widget),Math.min(512,p.h));p.x=Math.max(0,Math.min(canvasCols(grid)-p.w,p.x));p.y=Math.max(0,p.y);
-        applyPositionMap(reflowPreview(widget.id,p,positionSnapshot(state.boot.widgets),state.boot.widgets,canvasCols(grid)),state.boot.widgets,grid);markLayoutDirty();closeModal();
+        pushUndo(layoutSnapshot());applyPositionMap(reflowPreview(widget.id,p,positionSnapshot(pageWidgets()),pageWidgets(),canvasCols(grid)),pageWidgets(),grid);markLayoutDirty();closeModal();
       };
     });
   }
@@ -1017,8 +1080,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     const apps=(state.boot.apps||[]).filter(a=>!used.has(String(a.id)));
     if(apps.length<2){toast('Für eine neue Gruppe werden mindestens zwei noch nicht gruppierte Apps benötigt.','error');return;}
     const rows=apps.map(app=>`<label class="group-app-pick"><input type="checkbox" data-group-pick="${attr(app.id)}"><span>${groupMiniIcon(app)}</span><span><strong>${esc(app.name)}</strong><small>${esc(app.category||hostOf(app.url))}</small></span></label>`).join('');
-    showModal('App-Gruppe erstellen','Wähle mindestens zwei Apps. Bereits gruppierte Apps werden nicht doppelt angeboten.',`<div class="field-row"><label>Name</label><input id="groupName" placeholder="z. B. Server, Netzwerk, Smart Home"></div><div class="app-group-pick-list">${rows}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="createAppGroup">Gruppe erstellen</button>`,modal=>{
-      $('#createAppGroup',modal).onclick=async()=>{const ids=$$('[data-group-pick]',modal).filter(x=>x.checked).map(x=>x.dataset.groupPick);if(ids.length<2){toast('Wähle mindestens zwei Apps.','error');return;}try{const d=await api('widgets/group',{body:{action:'create_from_apps',app_ids:ids,title:$('#groupName',modal).value.trim()}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('App-Gruppe erstellt.');}catch(e){toast(e.message,'error')}};
+    showModal('App-Gruppe erstellen','Wähle mindestens zwei Apps. Bereits gruppierte Apps werden nicht doppelt angeboten.',`<div class="field-row"><label>Name${info('Leer lassen: PenguLab nimmt die gemeinsame Kategorie der Apps.','Netzwerk')}</label><input id="groupName" ></div><div class="app-group-pick-list">${rows}</div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="createAppGroup">Gruppe erstellen</button>`,modal=>{
+      $('#createAppGroup',modal).onclick=async()=>{const ids=$$('[data-group-pick]',modal).filter(x=>x.checked).map(x=>x.dataset.groupPick);if(ids.length<2){toast('Wähle mindestens zwei Apps.','error');return;}try{const d=await api('widgets/group',{body:{action:'create_from_apps',dashboard:pageParam(),app_ids:ids,title:$('#groupName',modal).value.trim()}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('App-Gruppe erstellt.');}catch(e){toast(e.message,'error')}};
     });
   }
 
@@ -1047,7 +1110,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   function findAppGroupDropTarget(clientX,clientY,sourceId,grid) {
     for(const node of document.elementsFromPoint(clientX,clientY)){
       const el=node.closest?.('.widget');if(!el||!grid.contains(el)||el.dataset.widgetId===sourceId)continue;
-      const target=(state.boot.widgets||[]).find(w=>w.id===el.dataset.widgetId);
+      const target=pageWidgets().find(w=>w.id===el.dataset.widgetId);
       if(target&&['app','app-group'].includes(target.type))return {widget:target,el};
     }
     return null;
@@ -1062,11 +1125,85 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     if(dirtyBefore){await commitLayoutEdit();if(state.editMode)return;}
     try{
       const body=targetWidget.type==='app-group'?{action:'add_widget',source_widget_id:sourceWidget.id,group_widget_id:targetWidget.id}:{action:'create_from_widgets',source_widget_id:sourceWidget.id,target_widget_id:targetWidget.id};
-      const d=await api('widgets/group',{body});state.boot.widgets=d.widgets;state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;renderDashboard();toast(targetWidget.type==='app-group'?'App zur Gruppe hinzugefügt.':'App-Gruppe erstellt.');
+      const d=await api('widgets/group',{body});state.boot.widgets=d.widgets;state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(targetWidget.type==='app-group'?'App zur Gruppe hinzugefügt.':'App-Gruppe erstellt.');
     }catch(e){renderDashboard();toast(e.message,'error')}
   }
 
+  /* ---- Pages ---- */
+  function openPageModal(page=null){
+    showModal(page?'Seite bearbeiten':'Seite hinzufügen','Eine Seite ist ein eigenes Dashboard mit eigenen Kacheln.',`<div class="field-row"><label>Name${info('Steht oben als Reiter.','Netzwerk')}</label><input id="pageName" maxlength="40" value="${attr(page?.name||'')}"></div>${!page&&pages().length===1?`<div class="field-row"><label>Name der bisherigen Seite${info('Ab zwei Seiten braucht auch die erste einen Namen.')}</label><input id="firstPageName" maxlength="40" value="${attr(pages()[0].name==='Dashboard'?t('Übersicht'):pages()[0].name)}"></div>`:''}<label class="setting-line compact"><span class="setting-copy"><strong>Nur für Administratoren</strong><p>Andere Benutzer sehen die Seite nicht.</p></span><input id="pageAdmin" type="checkbox" ${page?.admin_only?'checked':''}></label>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="savePage">Speichern</button>`,modal=>{
+      $('#savePage',modal).onclick=async()=>{
+        try{
+          // Older dashboards still use the coarse grid, in which positions belong to one page only.
+          if(!isCanvasLayout()&&!isPhoneEditor()&&state.view==='dashboard'){beginLayoutEdit();state.layoutDirty=true;await commitLayoutEdit();}
+          const first=$('#firstPageName',modal)?.value.trim();if(first&&first!==pages()[0].name)await api('dashboards/save',{body:{id:pages()[0].id,name:first,admin_only:pages()[0].admin_only}});
+          const d=await api('dashboards/save',{body:{id:page?.id,name:$('#pageName',modal).value,admin_only:$('#pageAdmin',modal).checked}});
+          state.boot.dashboards=d.dashboards;closeModal();
+          const target=pageHash(d.dashboards.find(p=>p.id===d.id));if(!page&&location.hash!==target)location.hash=target;else renderDashboard();
+        }catch(e){toast(e.message,'error');}
+      };
+    });
+  }
+  function openPagesModal(){
+    const row=(p,i,all)=>`<li class="${p.id===currentPage()?.id?'active':''}"><span><b data-no-i18n>${esc(p.name)}</b>${p.admin_only?' <small class="badge">Nur Administratoren</small>':''}</span><button class="widget-mini-btn" data-up="${i}" title="Nach vorn" ${i?'':'disabled'}>↑</button><button class="widget-mini-btn" data-down="${i}" title="Nach hinten" ${i<all.length-1?'':'disabled'}>↓</button><button class="btn small" data-edit="${attr(p.id)}">Bearbeiten</button><button class="btn small danger" data-delete="${attr(p.id)}">Löschen</button></li>`;
+    showModal('Seiten','Die erste Seite öffnet sich beim Start.',`<ul class="page-order">${pages().map(row).join('')}</ul>`,`<button class="btn" data-close-modal>Schließen</button><button class="btn primary" id="newPage">+ Seite</button>`,modal=>{
+      const run=async(route,body)=>{try{const d=await api(route,{body});state.boot.dashboards=d.dashboards;if(d.widgets)state.boot.widgets=d.widgets;if(!pages().some(p=>p.id===state.page))state.page=pages()[0].id;history.replaceState(null,'',pageHash(currentPage()));renderDashboard();if(pages().length>1)openPagesModal();else closeModal();}catch(e){toast(e.message,'error');}};
+      const move=(i,d)=>{const order=pages().map(p=>p.id);order.splice(i+d,0,order.splice(i,1)[0]);run('dashboards/save',{order});};
+      $$('[data-up]',modal).forEach(b=>b.onclick=()=>move(Number(b.dataset.up),-1));$$('[data-down]',modal).forEach(b=>b.onclick=()=>move(Number(b.dataset.down),1));
+      $$('[data-edit]',modal).forEach(b=>b.onclick=()=>openPageModal(pages().find(p=>p.id===b.dataset.edit)));
+      $$('[data-delete]',modal).forEach(b=>b.onclick=()=>{const p=pages().find(x=>x.id===b.dataset.delete),n=(state.boot.widgets||[]).filter(w=>w.dashboard_id===p.id).length;if(confirm(t(n?`Seite „${p.name}“ mit ${n} Kacheln löschen? Apps und Integrationen bleiben erhalten.`:`Seite „${p.name}“ löschen?`)))run('dashboards/delete',{id:p.id});});
+      $('#newPage',modal).onclick=()=>openPageModal();
+    });
+  }
+
+  /* ---- Full screen, for example on a wall tablet: ?kiosk=1 opens it directly ---- */
+  const kiosk={awake:0,rotate:0,lock:null};
+  function enterKiosk(byHand){
+    if(state.editMode)return;
+    document.body.classList.add('kiosk');
+    const url=new URL(location.href);url.searchParams.set('kiosk','1');history.replaceState(null,'',url);
+    if(byHand)document.documentElement.requestFullscreen?.().catch(()=>{});
+    if(!$('.kiosk-exit')){
+      const bar=document.createElement('div');bar.className='kiosk-exit';
+      bar.innerHTML=`<select aria-label="Seiten wechseln">${[[0,'Seite bleibt stehen'],[30,'Alle 30 Sekunden wechseln'],[60,'Jede Minute wechseln'],[300,'Alle 5 Minuten wechseln']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select><button class="btn primary" type="button">Vollbild beenden</button>`;
+      document.body.append(bar);$('button',bar).onclick=leaveKiosk;const select=$('select',bar);select.hidden=pages().length<2;
+      try{select.value=localStorage.getItem('pengulab-kiosk-rotate')||'0';}catch(_){/* private mode */}
+      const rotate=()=>{clearInterval(kiosk.rotate);const every=Number(select.value);try{localStorage.setItem('pengulab-kiosk-rotate',select.value);}catch(_){/* private mode */}if(every)kiosk.rotate=setInterval(()=>{const all=pages();if(all.length>1&&!$('#modalBackdrop'))location.hash=pageHash(all[(all.findIndex(p=>p.id===state.page)+1)%all.length]);},every*1000);};
+      select.onchange=rotate;rotate();
+    }
+    fitKiosk();wakeKiosk();keepScreenOn();
+  }
+  /** A layout made on a wide monitor is scaled down until it fits the width of the tablet. */
+  function fitKiosk(){
+    const grid=$('#dashboardGrid');if(!grid)return;grid.style.zoom='';
+    if(!document.body.classList.contains('kiosk')||!isCanvasLayout()||isPhoneEditor())return;
+    const need=Math.max(0,...pageWidgets().map(w=>(Number(w.x)+Number(w.w))*8));if(need>grid.clientWidth)grid.style.zoom=String(Math.max(.4,Math.floor(grid.clientWidth/need*1000)/1000));
+  }
+  window.addEventListener('resize',fitKiosk);
+  function leaveKiosk(){
+    document.body.classList.remove('kiosk','kiosk-awake');clearInterval(kiosk.rotate);clearTimeout(kiosk.awake);$('.kiosk-exit')?.remove();fitKiosk();
+    kiosk.lock?.release?.().catch(()=>{});kiosk.lock=null;if(document.fullscreenElement)document.exitFullscreen?.().catch(()=>{});
+    const url=new URL(location.href);url.searchParams.delete('kiosk');history.replaceState(null,'',url);
+  }
+  function wakeKiosk(){if(!document.body.classList.contains('kiosk'))return;document.body.classList.add('kiosk-awake');clearTimeout(kiosk.awake);kiosk.awake=setTimeout(()=>document.body.classList.remove('kiosk-awake'),3500);}
+  async function keepScreenOn(){try{if(document.body.classList.contains('kiosk')&&!document.hidden)kiosk.lock=await navigator.wakeLock?.request('screen');}catch(_){/* needs HTTPS */}}
+  for(const type of ['pointermove','pointerdown','keydown'])document.addEventListener(type,wakeKiosk,{passive:true});
+  document.addEventListener('visibilitychange',keepScreenOn);
+  document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&document.body.classList.contains('kiosk'))leaveKiosk();});
+
+  async function moveToPage(id,page){
+    // Unsaved positions belong to the current page and would be lost otherwise.
+    if(state.layoutDirty){await commitLayoutEdit();if(state.editMode)return;}
+    try{const d=await api('widgets/move',{body:{id,dashboard:page.id}});state.boot.widgets=d.widgets;state.editMode=true;state.layoutOriginal=layoutSnapshot();state.layoutOriginalEngine=state.boot?.settings?.layout_engine||'canvas8';state.layoutDirty=false;state.undo=[];renderDashboard();toast(t(`Verschoben nach „${page.name}“.`));}
+    catch(e){toast(e.message,'error');}
+  }
+
   function openWidgetSettings(widget){
+    if(widget.type==='heading'||widget.type==='note'){
+      const note=widget.type==='note';
+      showModal(note?'Notiz':'Überschrift','',`<div class="field-row"><label>${note?'Titel':'Text'}</label><input id="widgetTitle" maxlength="100" value="${attr(widget.title||'')}"></div>${note?`<div class="field-row"><label>Text</label><textarea id="widgetText">${esc(widget.config?.text||'')}</textarea></div>`:''}`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetSettings">Speichern</button>`,modal=>{$('#saveWidgetSettings',modal).onclick=async()=>{const title=$('#widgetTitle',modal).value.trim();if(!note&&!title){toast('Bitte einen Text eingeben.','error');return;}try{const d=await api('widgets/update',{body:{id:widget.id,title,config:note?{...(widget.config||{}),text:$('#widgetText',modal).value}:widget.config}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('Gespeichert.');}catch(e){toast(e.message,'error')}}});
+      return;
+    }
     if(widget.type==='app'){
       const current=widget.config?.layout||'auto';
       showModal('App-Widget Darstellung','Die Darstellung gilt nur für dieses Dashboard-Widget.',`<div class="field-row"><label>Layout</label><select id="appWidgetLayout"><option value="auto" ${current==='auto'?'selected':''}>Automatisch nach Größe</option><option value="vertical" ${current==='vertical'?'selected':''}>Icon oben · Text darunter</option><option value="horizontal" ${current==='horizontal'?'selected':''}>Icon links · Text daneben</option><option value="icon" ${current==='icon'?'selected':''}>Nur Icon</option></select></div><div class="widget-layout-preview"><span>1×1 wird bei Bedarf automatisch sehr kompakt dargestellt.</span></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetSettings">Speichern</button>`,modal=>{$('#saveWidgetSettings',modal).onclick=async()=>{const config={...(widget.config||{}),layout:$('#appWidgetLayout',modal).value};try{const d=await api('widgets/update',{body:{id:widget.id,config}});state.boot.widgets=d.widgets;closeModal();renderDashboard();toast('Darstellung gespeichert.');}catch(e){toast(e.message,'error')}}});
@@ -1097,6 +1234,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     const cards = [
       freeApps.length ? {key:'app',name:'App-Kachel',desc:'Eine vorhandene App als Schnellstart.',icon:'A'} : null,
       freeApps.length >= 2 ? {key:'app-group',name:'App-Gruppe',desc:'Mehrere Apps in einem kompakten Ordner bündeln.',icon:'▦'} : null,
+      {key:'heading',name:'Überschrift',desc:'Teilt die Seite in Abschnitte.',icon:'T'},
       {key:'clock',name:'Uhr',desc:'Uhrzeit und Datum.',icon:'C'},
       {key:'note',name:'Notiz',desc:'Kurze Notiz direkt auf dem Dashboard.',icon:'N'},
       installedTypes.has('rss') ? {key:'rss',name:'RSS / Atom',desc:'News und Feeds anzeigen.',icon:'R'} : null,
@@ -1123,19 +1261,23 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       const opts=available.map(a=>`<option value="${attr(a.id)}">${esc(a.name)}</option>`).join('');
       showModal('App-Kachel','Wähle App und Darstellung.',`<div class="form-grid"><div class="field-row full"><label>App</label><select id="widgetAppId">${opts}</select></div><div class="field-row full"><label>Darstellung</label><select id="widgetAppLayout"><option value="vertical">Icon oben · Text darunter</option><option value="horizontal">Icon links · Text daneben</option><option value="auto">Automatisch nach Größe</option><option value="icon">Nur Icon</option></select></div></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const id=$('#widgetAppId',modal).value,layout=$('#widgetAppLayout',modal).value;closeModal();createWidget({type:'app',config:{app_id:id,layout},w:2,h:1*GRID_SCALE});}});return;
     }
+    if (key === 'heading') {
+      showModal('Überschrift','Teilt die Seite in Abschnitte.',`<div class="field-row"><label>Text${info('Steht mit einer Linie über den Kacheln darunter. Breite und Position änderst du wie bei jeder Kachel.','Netzwerk')}</label><input id="widgetTitle" maxlength="100"></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const title=$('#widgetTitle',modal).value.trim();if(!title){toast('Bitte einen Text eingeben.','error');return;}closeModal();createWidget({type:'heading',title,w:12,h:1*GRID_SCALE});}});return;
+    }
     if (key === 'note') {
-      showModal('Notiz','Kurzer Text für dein Dashboard.',`<div class="field-row"><label>Titel (optional)</label><input id="widgetTitle"></div><div class="field-row"><label>Text</label><textarea id="widgetText" placeholder="Was willst du im Blick behalten?"></textarea></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const title=$('#widgetTitle',modal).value,text=$('#widgetText',modal).value;closeModal();createWidget({type:'note',title,config:{text},w:6,h:2*GRID_SCALE});}});return;
+      showModal('Notiz','Kurzer Text für dein Dashboard.',`<div class="field-row"><label>Titel (optional)</label><input id="widgetTitle"></div><div class="field-row"><label>Text${info('Bleibt so stehen, wie du ihn schreibst, mit Zeilenumbrüchen.')}</label><textarea id="widgetText"></textarea></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const title=$('#widgetTitle',modal).value,text=$('#widgetText',modal).value;closeModal();createWidget({type:'note',title,config:{text},w:6,h:2*GRID_SCALE});}});return;
     }
     if (key === 'rss') {
-      showModal('RSS / Atom Feed','Feed wird serverseitig geladen.',`<div class="field-row"><label>Titel</label><input id="widgetTitle" placeholder="Tech News"></div><div class="field-row"><label>Feed URL</label><input id="feedUrl" type="url" placeholder="https://example.org/feed.xml"></div><div class="field-row"><label>Max. Meldungen</label><input id="feedLimit" type="number" min="1" max="15" value="6"></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const title=$('#widgetTitle',modal).value,feed_url=$('#feedUrl',modal).value,limit=Number($('#feedLimit',modal).value)||6;if(!feed_url){toast('Feed URL fehlt.','error');return;}closeModal();createWidget({type:'rss',title,config:{feed_url,limit,verify_tls:true},w:12,h:3*GRID_SCALE});}});
+      showModal('RSS / Atom Feed','Feed wird serverseitig geladen.',`<div class="field-row"><label>Titel${info('Steht oben auf der Kachel. Leer lassen für „News“.')}</label><input id="widgetTitle"></div><div class="field-row"><label>Feed-Adresse${info('Die Adresse des RSS- oder Atom-Feeds, nicht die der Webseite. Viele Seiten verlinken ihn ganz unten.','https://www.heise.de/rss/heise-atom.xml')}</label><input id="feedUrl" type="url" inputmode="url"></div><div class="field-row"><label>Max. Meldungen</label><input id="feedLimit" type="number" min="1" max="15" value="6"></div>`,`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="saveWidgetConfig">Hinzufügen</button>`,modal=>{$('#saveWidgetConfig',modal).onclick=()=>{const title=$('#widgetTitle',modal).value,feed_url=$('#feedUrl',modal).value,limit=Number($('#feedLimit',modal).value)||6;if(!feed_url){toast('Feed URL fehlt.','error');return;}closeModal();createWidget({type:'rss',title,config:{feed_url,limit,verify_tls:true},w:12,h:3*GRID_SCALE});}});
     }
   }
 
   async function createWidget(payload){
     try{
+      payload={dashboard:pageParam(),...payload};
       if(isCanvasLayout()){
         const oldW=Math.max(1,Number(payload.w)||6),oldH=Math.max(1,Number(payload.h)||8);
-        payload={...payload,config:{...(payload.config||{}),layout_engine:'canvas8'},w:Math.max(['app','app-group','homeassistant-entities','automation-entities'].includes(payload.type)?11:20,Math.round(oldW*7)),h:Math.max(['app','app-group','homeassistant-entities','automation-entities'].includes(payload.type)?9:11,Math.round(oldH*3.2))};
+        payload={...payload,config:{...(payload.config||{}),layout_engine:'canvas8'},w:Math.max(canvasMinW(payload),Math.round(oldW*7)),h:payload.type==='heading'?5:Math.max(canvasMinH(payload),Math.round(oldH*3.2))};
       }
       const d=await api('widgets/create',{body:payload});state.boot.widgets=d.widgets;if(state.view==='dashboard')renderDashboard();else render();toast('Widget hinzugefügt.');
     }catch(e){toast(e.message,'error')}
@@ -1171,16 +1313,17 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     const editing = !!app;
     const imageValue = app?.image?.startsWith('data:') ? '' : (app?.image||'');
     const currentPreview = app?.image || '';
-    showModal(editing?'App bearbeiten':'App hinzufügen',editing?'Link, Kategorie, Icon oder Beschreibung ändern.':'PenguLab sucht das Favicon automatisch, wenn kein eigenes Icon gesetzt ist.',`<div class="form-grid"><div class="field-row full"><label>Name</label><input id="appName" maxlength="100" value="${attr(app?.name||'')}" placeholder="Home Assistant"></div><div class="field-row full"><label>URL</label><input id="appUrl" type="url" value="${attr(app?.url||'')}" placeholder="https://homeassistant.local"></div><div class="field-row"><label>Kategorie</label><input id="appCategoryField" value="${attr(app?.category||'')}" placeholder="Smart Home"></div><div class="field-row"><label>Icon URL (optional)</label><input id="appImage" value="${attr(imageValue)}" placeholder="Leer = Favicon automatisch"></div><div class="field-row full"><label>Icon</label><div class="favicon-row"><div id="faviconPreview">${appIcon({name:app?.name||'App',image:currentPreview},'favicon-preview-icon')}</div><div><button class="btn small" type="button" id="lookupFavicon">Favicon neu laden</button><div class="field-help" id="faviconHelp">Bei leerem Icon wird beim Speichern automatisch gesucht.</div></div></div></div><div class="field-row full"><label>Beschreibung</label><textarea id="appDescription">${esc(app?.description||'')}</textarea></div>${!editing?`<label class="setting-line full"><span class="setting-copy"><strong>Direkt zum Dashboard</strong><p>Erstellt einen kompakten Shortcut. Er kann später bis auf 1×1 verkleinert werden.</p></span><button type="button" class="toggle on" id="appDashboardToggle"></button></label>`:''}</div>`, `<button class="btn" data-close-modal>Abbrechen</button>${editing?`<button class="btn danger" id="deleteApp">Löschen</button>`:''}<button class="btn primary" id="saveApp">Speichern</button>`, modal=>{
+    showModal(editing?'App bearbeiten':'App hinzufügen',editing?'':'Name und Adresse genügen.',`<div class="form-grid"><div class="field-row full"><label>Name${info('Steht unter dem Symbol auf dem Dashboard.','Home Assistant')}</label><input id="appName" maxlength="100" value="${attr(app?.name||'')}"></div><div class="field-row full"><label>Adresse${info('Was sich beim Klick öffnet, am besten mit http:// oder https:// und Port. Ohne Angabe nimmt PenguLab https.','http://192.168.1.10:8123')}</label><input id="appUrl" type="url" inputmode="url" value="${attr(app?.url||'')}"></div><div class="field-row"><label>Kategorie${info('Freiwillig. Danach kannst du die App-Bibliothek filtern. Bereits benutzte Kategorien werden vorgeschlagen.','Smart Home')}</label><input id="appCategoryField" list="appCategories" value="${attr(app?.category||'')}" autocomplete="off"><datalist id="appCategories">${[...new Set((state.boot.apps||[]).map(a=>a.category).filter(Boolean))].map(c=>`<option value="${attr(c)}">`).join('')}</datalist></div><div class="field-row"><label>Eigenes Symbol${info('Freiwillig: Adresse eines Bildes. Leer lassen, dann holt PenguLab das Symbol der Webseite.','https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/proxmox.png')}</label><input id="appImage" value="${attr(imageValue)}"></div><div class="field-row full"><label>Symbol</label><div class="favicon-row"><div id="faviconPreview">${appIcon({name:app?.name||'App',image:currentPreview},'favicon-preview-icon')}</div><div><button class="btn small" type="button" id="lookupFavicon">Symbol jetzt suchen</button><div class="field-help" id="faviconHelp"></div></div></div></div><div class="field-row full"><label>Beschreibung${info('Freiwillig. Erscheint in der Detailansicht der App-Bibliothek und wird von der Suche gefunden.')}</label><textarea id="appDescription">${esc(app?.description||'')}</textarea></div><label class="setting-line full"><span class="setting-copy"><strong>Erreichbarkeit prüfen${info('PenguLab ruft die Adresse einmal pro Minute auf und zeigt einen Punkt am Symbol. Es meldet sich dabei nirgends an. Ausfälle erscheinen auch in PenguOps.')}</strong><p>Punkt am Symbol: grün oder rot.</p></span><button type="button" class="toggle ${!app||Number(app.monitor??1)?'on':''}" id="appMonitorToggle" role="switch" aria-checked="${!app||!!Number(app.monitor??1)}" aria-label="Erreichbarkeit prüfen"></button></label>${!editing?`<label class="setting-line full"><span class="setting-copy"><strong>Direkt zum Dashboard</strong><p data-no-i18n>${esc(pages().length>1?t(`Kachel auf der Seite „${currentPage()?.name||''}“.`):t('Legt gleich eine Kachel an.'))}</p></span><button type="button" class="toggle on" id="appDashboardToggle" role="switch" aria-checked="true" aria-label="Direkt zum Dashboard"></button></label>`:''}</div>`, `<button class="btn" data-close-modal>Abbrechen</button>${editing?`<button class="btn danger" id="deleteApp">Löschen</button>`:''}<button class="btn primary" id="saveApp">Speichern</button>`, modal=>{
       let addToDashboard=!editing;
       let detectedImage=currentPreview;
       let refreshFavicon=false;
-      $('#appDashboardToggle',modal)?.addEventListener('click',e=>{e.currentTarget.classList.toggle('on');addToDashboard=e.currentTarget.classList.contains('on')});
+      $('#appDashboardToggle',modal)?.addEventListener('click',e=>{e.currentTarget.classList.toggle('on');addToDashboard=e.currentTarget.classList.contains('on');e.currentTarget.setAttribute('aria-checked',String(addToDashboard))});
+      const monitor=$('#appMonitorToggle',modal);monitor.addEventListener('click',()=>monitor.setAttribute('aria-checked',String(monitor.classList.toggle('on'))));
       const updatePreview=()=>{const name=$('#appName',modal).value||'App';const manual=$('#appImage',modal).value.trim();$('#faviconPreview',modal).innerHTML=appIcon({name,image:manual||detectedImage},'favicon-preview-icon')};
       $('#appName',modal).addEventListener('input',updatePreview);
       $('#appImage',modal).addEventListener('input',()=>{if($('#appImage',modal).value.trim())detectedImage='';updatePreview()});
-      $('#lookupFavicon',modal).onclick=async()=>{const url=$('#appUrl',modal).value.trim();if(!url){toast('URL fehlt.','error');return;}const btn=$('#lookupFavicon',modal);btn.disabled=true;btn.textContent='Suche…';try{const d=await api('apps/favicon',{body:{url,verify_tls:true}});detectedImage=d.image||'';refreshFavicon=true;$('#appImage',modal).value='';updatePreview();$('#faviconHelp',modal).textContent=detectedImage?'Favicon gefunden und wird beim Speichern übernommen.':'Kein Favicon gefunden. Du kannst eine Icon-URL eintragen.';}catch(e){$('#faviconHelp',modal).textContent=e.message;toast(e.message,'error')}finally{btn.disabled=false;btn.textContent='Favicon neu laden'}};
-      $('#saveApp',modal).onclick=async()=>{const manualImage=$('#appImage',modal).value.trim();const payload={id:app?.id,name:$('#appName',modal).value,url:$('#appUrl',modal).value,category:$('#appCategoryField',modal).value,image:manualImage || detectedImage || '',description:$('#appDescription',modal).value,add_to_dashboard:addToDashboard,refresh_favicon:refreshFavicon};try{const d=await api('apps/save',{body:payload});state.boot.apps=d.apps;state.boot.widgets=d.widgets;closeModal();renderApps();toast('App gespeichert.');}catch(e){toast(e.message,'error')}};
+      $('#lookupFavicon',modal).onclick=async()=>{const url=$('#appUrl',modal).value.trim();if(!url){toast('Bitte zuerst die Adresse eingeben.','error');return;}const btn=$('#lookupFavicon',modal);btn.disabled=true;btn.textContent='Suche…';try{const d=await api('apps/favicon',{body:{url,verify_tls:true}});detectedImage=d.image||'';refreshFavicon=true;$('#appImage',modal).value='';updatePreview();$('#faviconHelp',modal).textContent=detectedImage?'Gefunden, wird beim Speichern übernommen.':'Kein Symbol gefunden. Du kannst eine Bildadresse eintragen.';}catch(e){$('#faviconHelp',modal).textContent=e.message;toast(e.message,'error')}finally{btn.disabled=false;btn.textContent='Symbol jetzt suchen'}};
+      $('#saveApp',modal).onclick=async()=>{const manualImage=$('#appImage',modal).value.trim();const payload={id:app?.id,name:$('#appName',modal).value,url:$('#appUrl',modal).value,category:$('#appCategoryField',modal).value,image:manualImage || detectedImage || '',description:$('#appDescription',modal).value,add_to_dashboard:addToDashboard,dashboard:pageParam(),monitor:monitor.classList.contains('on'),refresh_favicon:refreshFavicon};try{const d=await api('apps/save',{body:payload});state.boot.apps=d.apps;state.boot.widgets=d.widgets;closeModal();renderApps();toast('App gespeichert.');setTimeout(pollAppStatus,8000);}catch(e){toast(e.message,'error')}};
       $('#deleteApp',modal)?.addEventListener('click',async()=>{if(!confirm(t(`App „${app.name}“ löschen?`)))return;try{const d=await api('apps/delete',{body:{id:app.id}});state.boot.apps=d.apps;state.boot.widgets=d.widgets;closeModal();renderApps();toast('App gelöscht.');}catch(e){toast(e.message,'error')}});
     });
   }
@@ -1209,12 +1352,12 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
       try{
         const d=await api('npmplus/hosts',{body:{id:integration.id}});if(d.integrations)state.boot.integrations=d.integrations;
         const hosts=Array.isArray(d.hosts)?d.hosts:[];const usable=hosts.filter(h=>h.importable);const defaultCategory=integration?.config?.last_import_category||'NPMplus';
-        body.innerHTML=`<div class="npmplus-import-tools"><div class="field-row"><label>Kategorie für neue Apps</label><input id="npmImportCategory" value="${attr(defaultCategory)}" placeholder="NPMplus"></div><div class="field-row"><label>Dashboard</label><select id="npmDashboardMode"><option value="library">Nur App-Bibliothek</option><option value="group">Als eine App-Gruppe</option><option value="individual">Als einzelne Kacheln</option></select></div><div class="field-row npm-group-name" id="npmGroupNameRow"><label>Name der App-Gruppe</label><input id="npmGroupName" value="NPMplus"></div><label class="setting-line compact npm-update-existing"><span class="setting-copy"><strong>Bereits importierte Apps aktualisieren</strong><p>PenguLab aktualisiert die Ziel-URL, behält aber eigene Namen, Icons und Kategorien bei.</p></span><input id="npmUpdateExisting" type="checkbox" checked></label></div><div class="npmplus-import-head"><div><strong>${fmt(hosts.length)} Proxy Hosts</strong><span>${fmt(usable.filter(h=>h.enabled).length)} aktiv importierbar</span></div><div><button class="btn small soft" id="npmSelectActive">Alle aktiven</button><button class="btn small" id="npmSelectNone">Keine</button></div></div><div class="npmplus-host-list">${hosts.length?hosts.map(h=>{const unavailable=!h.importable;const checked=h.enabled&&h.importable&&!h.imported;const stateLabel=h.imported?`Bereits importiert${h.app_name?` · ${h.app_name}`:''}`:(h.existing?'Bestehende App gefunden':(h.enabled?'Aktiv':'Deaktiviert'));return `<label class="npmplus-host-row ${unavailable?'disabled':''}"><input type="checkbox" data-npm-host="${attr(h.key)}" ${checked?'checked':''} ${unavailable?'disabled':''}><span class="npmplus-host-main"><strong>${esc(h.domain||'Unbekannter Host')}</strong><small>${esc(h.backend||'Kein Backend gemeldet')}</small></span><span class="npmplus-host-badges">${h.https?'<i class="npm-badge https">HTTPS</i>':'<i class="npm-badge">HTTP</i>'}${!h.enabled?'<i class="npm-badge disabled">Aus</i>':''}${h.imported?'<i class="npm-badge imported">Importiert</i>':(h.existing?'<i class="npm-badge existing">Vorhanden</i>':'')}</span><span class="npmplus-host-state">${esc(unavailable?'Wildcard nicht direkt importierbar':stateLabel)}</span></label>`}).join(''):'<div class="widget-loading">NPMplus hat keine Proxy Hosts zurückgegeben.</div>'}</div>`;
+        body.innerHTML=`<div class="npmplus-import-tools"><div class="field-row"><label>Kategorie für neue Apps${info('Unter dieser Kategorie findest du die importierten Apps in der Bibliothek.')}</label><input id="npmImportCategory" value="${attr(defaultCategory)}"></div><div class="field-row"><label>Dashboard</label><select id="npmDashboardMode"><option value="library">Nur App-Bibliothek</option><option value="group">Als eine App-Gruppe</option><option value="individual">Als einzelne Kacheln</option></select></div><div class="field-row npm-group-name" id="npmGroupNameRow"><label>Name der App-Gruppe</label><input id="npmGroupName" value="NPMplus"></div><label class="setting-line compact npm-update-existing"><span class="setting-copy"><strong>Bereits importierte Apps aktualisieren</strong><p>PenguLab aktualisiert die Ziel-URL, behält aber eigene Namen, Icons und Kategorien bei.</p></span><input id="npmUpdateExisting" type="checkbox" checked></label></div><div class="npmplus-import-head"><div><strong>${fmt(hosts.length)} Proxy Hosts</strong><span>${fmt(usable.filter(h=>h.enabled).length)} aktiv importierbar</span></div><div><button class="btn small soft" id="npmSelectActive">Alle aktiven</button><button class="btn small" id="npmSelectNone">Keine</button></div></div><div class="npmplus-host-list">${hosts.length?hosts.map(h=>{const unavailable=!h.importable;const checked=h.enabled&&h.importable&&!h.imported;const stateLabel=h.imported?`Bereits importiert${h.app_name?` · ${h.app_name}`:''}`:(h.existing?'Bestehende App gefunden':(h.enabled?'Aktiv':'Deaktiviert'));return `<label class="npmplus-host-row ${unavailable?'disabled':''}"><input type="checkbox" data-npm-host="${attr(h.key)}" ${checked?'checked':''} ${unavailable?'disabled':''}><span class="npmplus-host-main"><strong>${esc(h.domain||'Unbekannter Host')}</strong><small>${esc(h.backend||'Kein Backend gemeldet')}</small></span><span class="npmplus-host-badges">${h.https?'<i class="npm-badge https">HTTPS</i>':'<i class="npm-badge">HTTP</i>'}${!h.enabled?'<i class="npm-badge disabled">Aus</i>':''}${h.imported?'<i class="npm-badge imported">Importiert</i>':(h.existing?'<i class="npm-badge existing">Vorhanden</i>':'')}</span><span class="npmplus-host-state">${esc(unavailable?'Wildcard nicht direkt importierbar':stateLabel)}</span></label>`}).join(''):'<div class="widget-loading">NPMplus hat keine Proxy Hosts zurückgegeben.</div>'}</div>`;
         footer.innerHTML=`<button class="btn" data-close-modal>Abbrechen</button><button class="btn primary" id="npmImportSelected" ${usable.length?'':'disabled'}>Ausgewählte importieren</button>`;$$('[data-close-modal]',footer).forEach(b=>b.addEventListener('click',closeModal));
         const mode=$('#npmDashboardMode',modal),groupRow=$('#npmGroupNameRow',modal);const syncMode=()=>groupRow?.classList.toggle('visible',mode?.value==='group');mode?.addEventListener('change',syncMode);syncMode();
         $('#npmSelectActive',modal)?.addEventListener('click',()=>$$('[data-npm-host]',modal).forEach(el=>{if(!el.disabled)el.checked=hosts.find(h=>h.key===el.dataset.npmHost)?.enabled!==false;}));
         $('#npmSelectNone',modal)?.addEventListener('click',()=>$$('[data-npm-host]',modal).forEach(el=>el.checked=false));
-        $('#npmImportSelected',modal)?.addEventListener('click',async()=>{const keys=$$('[data-npm-host]',modal).filter(el=>el.checked&&!el.disabled).map(el=>el.dataset.npmHost);if(!keys.length){toast('Wähle mindestens einen Proxy Host.','error');return;}const btn=$('#npmImportSelected',modal);btn.disabled=true;btn.textContent='Importiere…';try{const result=await api('npmplus/import',{body:{id:integration.id,keys,category:$('#npmImportCategory',modal).value,dashboard_mode:mode.value,group_name:$('#npmGroupName',modal)?.value||'NPMplus',update_existing:$('#npmUpdateExisting',modal).checked}});state.boot.apps=result.apps||state.boot.apps;state.boot.widgets=result.widgets||state.boot.widgets;state.boot.integrations=result.integrations||state.boot.integrations;closeModal();renderIntegrations();const parts=[];if(result.created)parts.push(`${result.created} neu`);if(result.updated)parts.push(`${result.updated} aktualisiert`);if(result.reused)parts.push(`${result.reused} vorhandene übernommen`);toast(`NPMplus Import fertig${parts.length?`: ${parts.join(' · ')}`:''}.`);}catch(e){btn.disabled=false;btn.textContent='Ausgewählte importieren';toast(e.message,'error')}});
+        $('#npmImportSelected',modal)?.addEventListener('click',async()=>{const keys=$$('[data-npm-host]',modal).filter(el=>el.checked&&!el.disabled).map(el=>el.dataset.npmHost);if(!keys.length){toast('Wähle mindestens einen Proxy Host.','error');return;}const btn=$('#npmImportSelected',modal);btn.disabled=true;btn.textContent='Importiere…';try{const result=await api('npmplus/import',{body:{id:integration.id,dashboard:pageParam(),keys,category:$('#npmImportCategory',modal).value,dashboard_mode:mode.value,group_name:$('#npmGroupName',modal)?.value||'NPMplus',update_existing:$('#npmUpdateExisting',modal).checked}});state.boot.apps=result.apps||state.boot.apps;state.boot.widgets=result.widgets||state.boot.widgets;state.boot.integrations=result.integrations||state.boot.integrations;closeModal();renderIntegrations();const parts=[];if(result.created)parts.push(`${result.created} neu`);if(result.updated)parts.push(`${result.updated} aktualisiert`);if(result.reused)parts.push(`${result.reused} vorhandene übernommen`);toast(`NPMplus Import fertig${parts.length?`: ${parts.join(' · ')}`:''}.`);}catch(e){btn.disabled=false;btn.textContent='Ausgewählte importieren';toast(e.message,'error')}});
       }catch(e){body.innerHTML=`<div class="npmplus-import-error"><strong>Proxy Hosts konnten nicht geladen werden.</strong><p>${esc(e.message)}</p><small>Prüfe NPMplus URL, Login, Passwort und ggf. die TLS-Einstellung.</small></div>`;toast(e.message,'error');}
     });
   }
@@ -1226,8 +1369,8 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     const fields=(info.fields||[]).map(f=>integrationFieldHtml(f,existing)).join('');
     const widgetOptions=(info.widget_options||[]).map(o=>integrationWidgetOptionHtml(o,existing)).join('');
     const widgetSection=widgetOptions?`<div class="modal-section-title">Widget-Inhalte</div><div class="integration-widget-options">${widgetOptions}</div>`:'';
-    showModal(existing?'Verbindung bearbeiten':`${info.name} verbinden`,'Zugangsdaten werden serverseitig verschlüsselt gespeichert.',`<div class="field-row"><label>Name</label><input id="integrationName" value="${attr(existing?.name||info.name)}"></div>${fields}${info.json_mapping?jsonMappingHtml(info,existing):''}${widgetSection}`,`<button class="btn" data-close-modal>Abbrechen</button>${existing?`<button class="btn danger" id="deleteIntegration">Löschen</button>`:''}<button class="btn primary" id="saveIntegration">Speichern</button>`,modal=>{
-      $('#saveIntegration',modal).onclick=async()=>{const payload={id:existing?.id,type,name:$('#integrationName',modal).value,secrets:{},config:{...(existing?.config||{})}};for(const f of info.fields||[]){const el=$(`[data-field="${CSS.escape(f.key)}"]`,modal);if(!el)continue;let value=f.type==='boolean'?el.checked:el.value;if(f.secret)payload.secrets[f.key]=value;else payload[f.key]=value;}for(const o of info.widget_options||[]){const el=$(`[data-widget-option="${CSS.escape(o.key)}"]`,modal);if(!el)continue;payload.config[o.key]=o.type==='boolean'?el.checked:(o.type==='number'?Number(el.value):el.value);}if(info.json_mapping)Object.assign(payload.config,readJsonMapping(modal));try{const d=await api('integrations/save',{body:payload});state.boot.integrations=d.integrations;closeModal();render();toast('Integration gespeichert.');}catch(e){toast(e.message,'error')}};
+    showModal(existing?'Verbindung bearbeiten':`${info.name} verbinden`,'Zugangsdaten werden serverseitig verschlüsselt gespeichert.',`<div class="field-row"><label>Name${help(`Frei wählbar, steht auf den Kacheln. Leer lassen für „${info.name}“. Wichtig, wenn du mehrere davon hast.`)}</label><input id="integrationName" maxlength="100" value="${attr(existing?.name||'')}"></div>${fields}${info.json_mapping?jsonMappingHtml(info,existing):''}${widgetSection}`,`<button class="btn" data-close-modal>Abbrechen</button>${existing?`<button class="btn danger" id="deleteIntegration">Löschen</button>`:''}<button class="btn primary" id="saveIntegration">Speichern</button>`,modal=>{
+      $('#saveIntegration',modal).onclick=async()=>{const payload={id:existing?.id,type,name:$('#integrationName',modal).value.trim()||info.name,secrets:{},config:{...(existing?.config||{})}};for(const f of info.fields||[]){const el=$(`[data-field="${CSS.escape(f.key)}"]`,modal);if(!el)continue;let value=f.type==='boolean'?el.checked:el.value;if(f.secret)payload.secrets[f.key]=value;else payload[f.key]=value;}for(const o of info.widget_options||[]){const el=$(`[data-widget-option="${CSS.escape(o.key)}"]`,modal);if(!el)continue;payload.config[o.key]=o.type==='boolean'?el.checked:(o.type==='number'?Number(el.value):el.value);}if(info.json_mapping)Object.assign(payload.config,readJsonMapping(modal));try{const d=await api('integrations/save',{body:payload});state.boot.integrations=d.integrations;closeModal();render();toast('Integration gespeichert.');}catch(e){toast(e.message,'error')}};
       $('#deleteIntegration',modal)?.addEventListener('click',async()=>{if(!confirm(t('Integration löschen?')))return;try{const d=await api('integrations/delete',{body:{id:existing.id}});state.boot.integrations=d.integrations;closeModal();render();toast('Integration gelöscht.');}catch(e){toast(e.message,'error')}});
       if(type==='opnsense')loadOpnsenseInterfaces(modal,existing);
       if(info.json_mapping)bindJsonMapping(modal,info,existing);
@@ -1236,11 +1379,11 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
 
   function jsonMappingHtml(info,existing){
     const templates=info.templates||[];
-    return `<div class="modal-section-title">Angezeigte Werte</div><p class="field-help" style="margin:0 0 10px">Ohne Auswahl zeigt das Widget die ersten einfachen Werte der obersten Ebene.</p><div class="json-tools">${templates.length?`<select id="jsonTemplate" aria-label="Vorlage"><option value="">Vorlage wählen…</option>${templates.map(x=>`<option value="${attr(x.id)}">${esc(x.name)}</option>`).join('')}</select>`:''}<button type="button" class="btn small" id="jsonAdd">+ Wert</button><button type="button" class="btn small soft" id="jsonLoad">Werte aus URL laden</button></div><div class="field-help" id="jsonHelp" style="margin:0 0 10px"></div><div class="json-paths" id="jsonPaths"></div><div class="json-map" id="jsonMap"></div><div class="field-row"><label>Link beim Klick auf den Namen (optional)</label><input id="jsonLink" type="url" value="${attr(existing?.config?.json_link||'')}" placeholder="https://status.example.org"></div>`;
+    return `<div class="modal-section-title">Angezeigte Werte</div><p class="field-help" style="margin:0 0 10px">Ohne Auswahl zeigt das Widget die ersten einfachen Werte der obersten Ebene.</p><div class="json-tools">${templates.length?`<select id="jsonTemplate" aria-label="Vorlage"><option value="">Vorlage wählen…</option>${templates.map(x=>`<option value="${attr(x.id)}">${esc(x.name)}</option>`).join('')}</select>`:''}<button type="button" class="btn small" id="jsonAdd">+ Wert</button><button type="button" class="btn small soft" id="jsonLoad">Werte aus URL laden</button></div><div class="field-help" id="jsonHelp" style="margin:0 0 10px"></div><div class="json-paths" id="jsonPaths"></div><div class="json-map" id="jsonMap"></div><div class="field-row"><label>Link beim Klick auf den Namen${help('Freiwillig: Seite, die sich beim Klick auf den Namen der Kachel öffnet.','https://status.example.org')}</label><input id="jsonLink" type="url" inputmode="url" value="${attr(existing?.config?.json_link||'')}"></div>`;
   }
   function jsonMappingRow(f={}){
     const row=document.createElement('div');row.className='json-map-row';
-    row.innerHTML=`<label class="json-map-name">Name<input data-json="label" maxlength="60" value="${attr(f.label||'')}"></label><label class="json-map-path">Pfad<input data-json="path" spellcheck="false" value="${attr(f.path||'')}" placeholder="totals.success_percent"></label><label>Einheit<input data-json="unit" maxlength="12" value="${attr(f.unit||'')}" placeholder="%"></label><label>Stellen<input data-json="decimals" type="number" min="0" max="4" value="${attr(f.decimals??'')}" placeholder="auto"></label><button type="button" class="json-map-remove" title="Entfernen">×</button><label class="json-map-guard">Nur gültig, wenn dieser Pfad größer als 0 ist (optional)<input data-json="requires" spellcheck="false" value="${attr(f.requires||'')}" placeholder="totals.sample_count"></label><label class="json-map-format">Format<select data-json="format">${[['auto','Automatisch'],['datetime','Datum & Zeit'],['text','Text']].map(([v,l])=>`<option value="${v}" ${(f.format||'auto')===v?'selected':''}>${l}</option>`).join('')}</select></label><div class="json-map-value"></div>`;
+    row.innerHTML=`<label class="json-map-name"><span>Name${info('So heißt der Wert auf der Kachel.','Erfolgsquote')}</span><input data-json="label" maxlength="60" value="${attr(f.label||'')}"></label><label class="json-map-path"><span>Pfad${info('Wo der Wert in der Antwort steht, Ebenen mit Punkt getrennt. Am einfachsten: „Werte aus URL laden“ und den Wert anklicken.','totals.success_percent')}</span><input data-json="path" spellcheck="false" value="${attr(f.path||'')}"></label><label><span>Einheit${info('Steht hinter dem Wert.','%')}</span><input data-json="unit" maxlength="12" value="${attr(f.unit||'')}"></label><label><span>Stellen${info('Nachkommastellen. Leer lassen für automatisch.')}</span><input data-json="decimals" type="number" min="0" max="4" value="${attr(f.decimals??'')}"></label><button type="button" class="json-map-remove" title="Entfernen">×</button><label class="json-map-guard"><span>Nur anzeigen, wenn dieser Pfad größer als 0 ist${info('Freiwillig. Verhindert zum Beispiel eine Quote von 0 %, solange es noch keine Messungen gibt.','totals.sample_count')}</span><input data-json="requires" spellcheck="false" value="${attr(f.requires||'')}"></label><label class="json-map-format">Format<select data-json="format">${[['auto','Automatisch'],['datetime','Datum & Zeit'],['text','Text']].map(([v,l])=>`<option value="${v}" ${(f.format||'auto')===v?'selected':''}>${l}</option>`).join('')}</select></label><div class="json-map-value"></div>`;
     return row;
   }
   function readJsonMapping(modal){
@@ -1256,7 +1399,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     $('#jsonTemplate',modal)?.addEventListener('change',e=>{
       const template=(info.templates||[]).find(x=>x.id===e.target.value);if(!template)return;
       const url=$('[data-field="base_url"]',modal),link=$('#jsonLink',modal),tls=$('[data-field="verify_tls"]',modal),refresh=$('[data-widget-option="refresh_interval"]',modal);
-      url.placeholder=template.base_url||'';link.placeholder=template.link||'';
+      const example=(el,value)=>{const b=el.closest('.field-row').querySelector('.info-btn');if(b&&value)b.dataset.example=value;};example(url,template.base_url);example(link,template.link);
       if(tls&&template.verify_tls)tls.checked=true;if(refresh&&template.refresh_interval)refresh.value=template.refresh_interval;
       list.replaceChildren();(template.fields||[]).forEach(add);help.textContent=template.info||'';
     });
@@ -1305,8 +1448,16 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     }
   }
 
-  function integrationFieldHtml(field,existing){const k=field.key;if(k==='base_url'){return `<div class="field-row"><label>${esc(field.label)}</label><input data-field="${attr(k)}" type="url" value="${attr(existing?.base_url||'')}" placeholder="${attr(field.placeholder||'')}"></div>`;}if(k==='username'){return `<div class="field-row"><label>${esc(field.label)}</label><input data-field="${attr(k)}" value="${attr(existing?.username||'')}"></div>`;}if(k==='verify_tls'){const checked=existing?existing.verify_tls:(field.default!==false);return `<label class="setting-line"><span class="setting-copy"><strong>${esc(field.label)}</strong><p>Für interne Self-Signed-Zertifikate standardmäßig aus. Bei vertrauenswürdigem Zertifikat aktivieren.</p></span><input data-field="${attr(k)}" type="checkbox" ${checked?'checked':''}></label>`;}if(field.secret){const has=existing?.has_secrets?.[k];return `<div class="field-row"><label>${esc(field.label)}${has?' · gespeichert':''}</label><input data-field="${attr(k)}" type="password" autocomplete="new-password" placeholder="${has?'Leer lassen = behalten':''}"></div>`;}return `<div class="field-row"><label>${esc(field.label)}</label><input data-field="${attr(k)}" value="${attr(existing?.config?.[k]??field.default??'')}" placeholder="${attr(field.placeholder||'')}"></div>`;}
-  function integrationWidgetOptionHtml(option,existing){if(option.type==='heading')return `<div class="integration-option-heading">${esc(option.label||'')}</div>`;const cfg=existing?.config||{},value=Object.prototype.hasOwnProperty.call(cfg,option.key)?cfg[option.key]:option.default;if(option.type==='boolean')return `<label class="setting-line compact"><span class="setting-copy"><strong>${esc(option.label)}</strong></span><input data-widget-option="${attr(option.key)}" type="checkbox" ${value!==false?'checked':''}></label>`;if(option.type==='interface-select'||option.type==='gateway-select'){const help=option.type==='interface-select'?'PenguLab erkennt die in OPNsense konfigurierten Interfaces automatisch.':'PenguLab erkennt die in OPNsense konfigurierten Gateways automatisch.';return `<div class="field-row"><label>${esc(option.label)}</label><select data-widget-option="${attr(option.key)}"><option value="${attr(value||'auto')}">${esc(String(value||'auto'))}</option></select><small class="field-help">${help}</small></div>`;}if(option.type==='select')return `<div class="field-row"><label>${esc(option.label)}</label><select data-widget-option="${attr(option.key)}">${(option.options||[]).map(o=>{const ov=typeof o==='object'?o.value:o,ol=typeof o==='object'?(o.label??o.value):o;return `<option value="${attr(ov)}" ${String(value)===String(ov)?'selected':''}>${esc(ol)}</option>`}).join('')}</select></div>`;if(option.type==='number')return `<div class="field-row"><label>${esc(option.label)}</label><input data-widget-option="${attr(option.key)}" type="number" min="${attr(option.min??'')}" max="${attr(option.max??'')}" step="${attr(option.step??1)}" value="${attr(value??'')}"></div>`;return `<div class="field-row"><label>${esc(option.label)}</label><input data-widget-option="${attr(option.key)}" value="${attr(value??'')}" placeholder="${attr(option.placeholder||'')}"></div>`;}
+  const fieldHelp=field=>info(field.help||'',field.example??field.placeholder??'');
+  function integrationFieldHtml(field,existing){
+    const k=field.key,label=text=>`<label>${esc(text)}${fieldHelp(field)}</label>`;
+    if(k==='base_url')return `<div class="field-row">${label(field.label)}<input data-field="base_url" type="url" inputmode="url" value="${attr(existing?.base_url||'')}"></div>`;
+    if(k==='username')return `<div class="field-row">${label(field.label)}<input data-field="username" autocomplete="off" value="${attr(existing?.username||'')}"></div>`;
+    if(k==='verify_tls'){const checked=existing?existing.verify_tls:(field.default!==false);return `<label class="setting-line"><span class="setting-copy"><strong>Zertifikat prüfen${info('Nur einschalten, wenn der Dienst ein gültiges Zertifikat hat. Mit dem selbst ausgestellten, das die meisten Dienste mitbringen, schlägt die Verbindung sonst fehl.')}</strong></span><input data-field="verify_tls" type="checkbox" ${checked?'checked':''}></label>`;}
+    if(field.secret){const has=existing?.has_secrets?.[k];return `<div class="field-row">${label(field.label)}<input data-field="${attr(k)}" type="password" autocomplete="new-password" placeholder="${has?'Gespeichert, leer lassen zum Behalten':''}"></div>`;}
+    return `<div class="field-row">${label(field.label)}<input data-field="${attr(k)}" value="${attr(existing?.config?.[k]??field.default??'')}"></div>`;
+  }
+  function integrationWidgetOptionHtml(option,existing){if(option.type==='heading')return `<div class="integration-option-heading">${esc(option.label||'')}</div>`;const cfg=existing?.config||{},value=Object.prototype.hasOwnProperty.call(cfg,option.key)?cfg[option.key]:option.default;if(option.type==='boolean')return `<label class="setting-line compact"><span class="setting-copy"><strong>${esc(option.label)}${fieldHelp(option)}</strong></span><input data-widget-option="${attr(option.key)}" type="checkbox" ${value!==false?'checked':''}></label>`;if(option.type==='interface-select'||option.type==='gateway-select'){const help=option.type==='interface-select'?'Die Liste kommt aus OPNsense und steht nach dem ersten Speichern bereit. „Automatisch“ nimmt das WAN.':'Die Liste kommt aus OPNsense und steht nach dem ersten Speichern bereit. „Automatisch“ nimmt das Standard-Gateway.';return `<div class="field-row"><label>${esc(option.label)}${info(help)}</label><select data-widget-option="${attr(option.key)}"><option value="${attr(value||'auto')}">${esc(String(value||'auto'))}</option></select></div>`;}if(option.type==='select')return `<div class="field-row"><label>${esc(option.label)}${fieldHelp(option)}</label><select data-widget-option="${attr(option.key)}">${(option.options||[]).map(o=>{const ov=typeof o==='object'?o.value:o,ol=typeof o==='object'?(o.label??o.value):o;return `<option value="${attr(ov)}" ${String(value)===String(ov)?'selected':''}>${esc(ol)}</option>`}).join('')}</select></div>`;if(option.type==='number')return `<div class="field-row"><label>${esc(option.label)}${fieldHelp(option)}</label><input data-widget-option="${attr(option.key)}" type="number" min="${attr(option.min??'')}" max="${attr(option.max??'')}" step="${attr(option.step??1)}" value="${attr(value??'')}"></div>`;return `<div class="field-row"><label>${esc(option.label)}${fieldHelp(option)}</label><input data-widget-option="${attr(option.key)}" value="${attr(value??'')}"></div>`;}
 
   async function uploadAddonPackage(file){
     const url=new URL(apiUrl,window.location.href);url.searchParams.set('route','addons/upload');
@@ -1332,16 +1483,17 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
 
   function renderSettings() {
     const s=state.boot.settings||{},user=state.boot.user||{},admin=isAdmin();
-    const account=`<section class="section-card settings-card"><h3>Benutzerkonto</h3><p>Angemeldet als <strong>${esc(user.username||'')}</strong> · ${admin?'Administrator':'Benutzer'}</p>${state.boot.defaultPassword?'<div class="security-warning"><strong>Standardpasswort aktiv</strong><span>Bitte <code>admin</code> jetzt durch ein eigenes Passwort ersetzen.</span></div>':''}<div class="field-row"><label>Aktuelles Passwort</label><input id="currentPassword" type="password" autocomplete="current-password"></div><div class="field-row"><label>Neues Passwort</label><input id="newPassword" type="password" autocomplete="new-password" minlength="8" placeholder="mindestens 8 Zeichen"></div><div class="settings-actions"><button class="btn primary" id="changePassword">Passwort ändern</button><a class="btn" href="?logout=1" onclick="return confirm(PenguI18n.t('Möchtest du dich wirklich abmelden?'))">Abmelden</a></div></section>`;
-    const instance=admin?`<h4>Theme</h4><div class="segmented" id="themeSegment"><button data-theme-value="system" class="${s.theme==='system'?'active':''}">System</button><button data-theme-value="light" class="${s.theme==='light'?'active':''}">Hell</button><button data-theme-value="dark" class="${s.theme==='dark'?'active':''}">Dunkel</button></div><h4>Sprache</h4><div class="segmented"><button data-language-value="de" class="${s.language!=='en'?'active':''}">Deutsch</button><button data-language-value="en" class="${s.language==='en'?'active':''}">English</button></div><div class="field-row" style="margin-top:18px"><label>Dashboard-Titel</label><input id="dashboardTitle" value="${attr(s.dashboard_title||'My Homelab')}"></div><button class="btn primary" id="saveGeneral">Speichern</button>`:'';
-    const appearance=`<section class="section-card settings-card"><h3>Darstellung</h3><p>${admin?'Die Schriftgröße gilt für dein Benutzerkonto, alles andere für die gesamte PenguLab-Instanz.':'Die Schriftgröße gilt für dein Benutzerkonto.'}</p><h4>Schriftgröße</h4><div id="fontSetting"></div>${instance}</section>`;
+    const account=`<section class="section-card settings-card"><h3>Benutzerkonto</h3><p>Angemeldet als <strong>${esc(user.username||'')}</strong> · ${admin?'Administrator':'Benutzer'}</p>${state.boot.defaultPassword?'<div class="security-warning"><strong>Standardpasswort aktiv</strong><span>Bitte <code>admin</code> jetzt durch ein eigenes Passwort ersetzen.</span></div>':''}<div class="field-row"><label>Aktuelles Passwort</label><input id="currentPassword" type="password" autocomplete="current-password"></div><div class="field-row"><label>Neues Passwort${info('Mindestens 8 Zeichen. Andere Geräte müssen sich danach neu anmelden.')}</label><input id="newPassword" type="password" autocomplete="new-password" minlength="8"></div><div class="settings-actions"><button class="btn primary" id="changePassword">Passwort ändern</button><a class="btn" href="?logout=1" onclick="return confirm(PenguI18n.t('Möchtest du dich wirklich abmelden?'))">Abmelden</a></div></section>`;
+    const instance=admin?`<h4>Sprache</h4><div class="segmented"><button data-language-value="de" class="${s.language!=='en'?'active':''}">Deutsch</button><button data-language-value="en" class="${s.language==='en'?'active':''}">English</button></div><div class="field-row" style="margin-top:18px"><label>Dashboard-Titel${info('Die große Überschrift über dem Dashboard.','Mein Homelab')}</label><input id="dashboardTitle" value="${attr(s.dashboard_title||'My Homelab')}"></div><button class="btn primary" id="saveGeneral">Speichern</button>`:'';
+    const appearance=`<section class="section-card settings-card"><h3>Darstellung</h3><p>${admin?'Die Schriftgröße gilt für dein Benutzerkonto, Sprache und Titel für alle.':'Die Schriftgröße gilt für dein Benutzerkonto.'}</p><h4>Schriftgröße</h4><div id="fontSetting"></div>${instance}</section>`;
     const backup=admin?`<section class="section-card settings-card"><h3>Backup & Migration</h3><p>JSON-Export enthält Apps, Layout und Konfiguration, aber keine Passwörter, Benutzer-Hashes oder Integration-Secrets. Für ein vollständiges Backup das gesamte <code>data/</code>-Verzeichnis sichern.</p><div class="settings-actions"><button class="btn" id="exportBtn">JSON exportieren</button><label class="btn" for="importFile">JSON importieren</label><input id="importFile" type="file" accept="application/json" hidden></div><div class="setting-line" style="margin-top:15px"><span class="setting-copy"><strong>Datenbank</strong><p>SQLite · /data/pengulab.sqlite</p></span><span class="badge installed">Aktiv</span></div><div class="setting-line"><span class="setting-copy"><strong>Angemeldet bleiben</strong><p>90 Tage · HttpOnly Cookie · serverseitig gehashter Token</p></span><span class="badge installed">Aktiv</span></div></section>`:'';
     const users=admin?usersSettingsHtml():'';
-    appRoot.innerHTML=pageHead('System','Einstellungen',admin?'Benutzer, Aussehen, Sicherheit und Backups.':'Konto und persönliche Einstellungen.')+`<div class="settings-grid">${account}${appearance}${users}${backup}</div>`;
+    appRoot.innerHTML=pageHead('System','Einstellungen',admin?'Benutzer, Aussehen, Sicherheit und Backups.':'Konto und persönliche Einstellungen.')+`<div class="settings-grid">${account}${appearance}<section class="section-card settings-card appearance-card" id="lookCard"></section>${users}${installCard()}${backup}</div>`;
+    window.PenguAppearance.mount($('#lookCard'),{admin,toast,csrf:()=>state.csrf});bindInstallCard();
+    if(state.detail==='look')requestAnimationFrame(()=>$('#lookCard').scrollIntoView({block:'start'}));
     $('#changePassword')?.addEventListener('click',async()=>{try{await api('users/password',{body:{current:$('#currentPassword').value,password:$('#newPassword').value}});$('#currentPassword').value='';$('#newPassword').value='';state.boot.defaultPassword=false;toast('Passwort geändert.');renderSettings();}catch(e){toast(e.message,'error')}});
     if(window.PenguFont)$('#fontSetting')?.append(window.PenguFont.accountControl());
     $$('[data-language-value]').forEach(b=>b.onclick=async()=>{if(b.classList.contains('active'))return;try{await api('settings/save',{body:{language:b.dataset.languageValue}});location.reload();}catch(e){toast(e.message,'error')}});
-    $$('[data-theme-value]').forEach(b=>b.onclick=async()=>{const theme=b.dataset.themeValue;try{const d=await api('settings/save',{body:{theme}});state.boot.settings=d.settings;applyTheme(theme);renderSettings();}catch(e){toast(e.message,'error')}});
     if($('#saveGeneral'))$('#saveGeneral').onclick=async()=>{try{const d=await api('settings/save',{body:{dashboard_title:$('#dashboardTitle').value}});state.boot.settings=d.settings;toast('Gespeichert.');}catch(e){toast(e.message,'error')}};
     $('#exportBtn')?.addEventListener('click',async()=>{try{const d=await api('export');const blob=new Blob([JSON.stringify(d.data,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`pengulab-export-${new Date().toISOString().slice(0,10)}.json`;a.click();URL.revokeObjectURL(url);}catch(e){toast(e.message,'error')}});
     if($('#importFile'))$('#importFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;try{const data=JSON.parse(await file.text());await api('import',{body:{data}});await refreshBoot();toast('Import abgeschlossen.');}catch(err){toast(err.message,'error')}};
@@ -1349,14 +1501,21 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
     $('#addUser')?.addEventListener('click',()=>openUserModal());
   }
 
+  /* ---- PenguLab as an app on the phone ---- */
+  function installCard(){
+    const i=window.PenguInstall;if(i.installed)return '';
+    const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
+    return `<section class="section-card settings-card" id="installCard"><h3>Als App installieren</h3><p>PenguLab bekommt ein eigenes Symbol und öffnet sich ohne Adressleiste.</p><button class="btn primary" type="button" id="installApp" ${i.ready?'':'hidden'}>Installieren</button><div id="installHow" ${i.ready?'hidden':''}>${ios?'<p>In Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“.</p>':window.isSecureContext?'<p>Im Menü des Browsers „App installieren“ oder „Zum Startbildschirm hinzufügen“ wählen.</p>':'<p>Android und Desktop-Browser erlauben das nur über HTTPS. Rufe PenguLab über deinen Reverse Proxy mit gültigem Zertifikat auf. Auf iPhone und iPad klappt es auch ohne.</p>'}</div></section>`;
+  }
+  function bindInstallCard(){$('#installApp')?.addEventListener('click',async()=>{if(await window.PenguInstall.run())$('#installCard')?.remove();});}
+  window.addEventListener('pengulab:installable',()=>{const b=$('#installApp');if(b){b.hidden=false;$('#installHow').hidden=true;}});
+
   function usersSettingsHtml(){const users=state.boot.users||[];return `<section class="section-card settings-card settings-users"><div class="settings-card-head"><div><h3>Benutzer</h3><p>Freigaben gelten pro Integration. Dashboard-Apps sind für alle Benutzer sichtbar.</p></div><button class="btn small primary" id="addUser">+ Benutzer</button></div><div class="user-list">${users.map(u=>`<button class="user-row" data-edit-user="${attr(u.id)}"><span class="user-avatar">${esc((u.username||'?')[0].toUpperCase())}</span><span><strong>${esc(u.username)}</strong><small>${u.role==='admin'?'Administrator':`${(u.permissions?.integrations||[]).length} Integration(en)${u.permissions?.ipmanager?' · IP Manager':''}`}</small></span><span class="badge ${u.role==='admin'?'installed':''}">${esc(u.role)}</span></button>`).join('')}</div></section>`;}
 
-  function openUserModal(existing=null){const integrations=state.boot.integrations||[],perms=existing?.permissions||{ipmanager:false,integrations:[]};showModal(existing?'Benutzer bearbeiten':'Benutzer anlegen','Administratoren haben immer Vollzugriff. Normale Benutzer erhalten nur die ausgewählten Integrationen und optional den IP Manager.',`<div class="field-row"><label>Benutzername</label><input id="userName" value="${attr(existing?.username||'')}" autocomplete="off"></div><div class="field-row"><label>${existing?'Neues Passwort (leer = unverändert)':'Passwort'}</label><input id="userPassword" type="password" autocomplete="new-password" placeholder="mindestens 8 Zeichen"></div><div class="field-row"><label>Rolle</label><select id="userRole"><option value="user" ${existing?.role!=='admin'?'selected':''}>Benutzer</option><option value="admin" ${existing?.role==='admin'?'selected':''}>Administrator</option></select></div><div class="modal-section-title">Freigaben für Benutzer</div><label class="setting-line compact"><span class="setting-copy"><strong>IP Manager</strong></span><input id="userIpm" type="checkbox" ${perms.ipmanager?'checked':''}></label><div class="permission-list">${integrations.map(i=>`<label class="setting-line compact"><span class="setting-copy"><strong>${esc(i.name)}</strong><p>${esc(i.type)}</p></span><input data-user-integration="${attr(i.id)}" type="checkbox" ${(perms.integrations||[]).includes(i.id)?'checked':''}></label>`).join('')||'<p class="field-help">Noch keine Integrationen vorhanden.</p>'}</div>`,`<button class="btn" data-close-modal>Abbrechen</button>${existing&&existing.id!==state.boot.user.id?'<button class="btn danger" id="deleteUser">Löschen</button>':''}<button class="btn primary" id="saveUser">Speichern</button>`,modal=>{const syncRole=()=>{const admin=$('#userRole',modal).value==='admin';$('#userIpm',modal).disabled=admin;$$('[data-user-integration]',modal).forEach(e=>e.disabled=admin)};$('#userRole',modal).onchange=syncRole;syncRole();$('#saveUser',modal).onclick=async()=>{const payload={id:existing?.id,username:$('#userName',modal).value,password:$('#userPassword',modal).value,role:$('#userRole',modal).value,permissions:{ipmanager:$('#userIpm',modal).checked,integrations:$$('[data-user-integration]',modal).filter(e=>e.checked).map(e=>e.dataset.userIntegration)}};try{const d=await api('users/save',{body:payload});state.boot.users=d.users;closeModal();renderSettings();toast('Benutzer gespeichert.');}catch(e){toast(e.message,'error')}};$('#deleteUser',modal)?.addEventListener('click',async()=>{if(!confirm(t(`Benutzer „${existing.username}“ löschen?`)))return;try{const d=await api('users/delete',{body:{id:existing.id}});state.boot.users=d.users;closeModal();renderSettings();toast('Benutzer gelöscht.');}catch(e){toast(e.message,'error')}})});}
-
-  function applyTheme(theme){document.documentElement.dataset.theme=theme||'system';}
+  function openUserModal(existing=null){const integrations=state.boot.integrations||[],perms=existing?.permissions||{ipmanager:false,integrations:[]};showModal(existing?'Benutzer bearbeiten':'Benutzer anlegen','Administratoren haben immer Vollzugriff. Normale Benutzer erhalten nur die ausgewählten Integrationen und optional den IP Manager.',`<div class="field-row"><label>Benutzername${info('Zum Anmelden. Buchstaben, Zahlen, Punkt, Binde- und Unterstrich.')}</label><input id="userName" value="${attr(existing?.username||'')}" autocomplete="off"></div><div class="field-row"><label>${existing?'Neues Passwort':'Passwort'}${info(existing?'Mindestens 8 Zeichen. Leer lassen, damit das bisherige bleibt.':'Mindestens 8 Zeichen.')}</label><input id="userPassword" type="password" autocomplete="new-password"></div><div class="field-row"><label>Rolle${info('Administratoren dürfen alles einrichten und ändern. Benutzer sehen das Dashboard und nur die Dienste, die du unten freigibst.')}</label><select id="userRole"><option value="user" ${existing?.role!=='admin'?'selected':''}>Benutzer</option><option value="admin" ${existing?.role==='admin'?'selected':''}>Administrator</option></select></div><div class="modal-section-title">Freigaben für Benutzer</div><label class="setting-line compact"><span class="setting-copy"><strong>IP Manager</strong></span><input id="userIpm" type="checkbox" ${perms.ipmanager?'checked':''}></label><div class="permission-list">${integrations.map(i=>`<label class="setting-line compact"><span class="setting-copy"><strong>${esc(i.name)}</strong><p>${esc(i.type)}</p></span><input data-user-integration="${attr(i.id)}" type="checkbox" ${(perms.integrations||[]).includes(i.id)?'checked':''}></label>`).join('')||'<p class="field-help">Noch keine Integrationen vorhanden.</p>'}</div>`,`<button class="btn" data-close-modal>Abbrechen</button>${existing&&existing.id!==state.boot.user.id?'<button class="btn danger" id="deleteUser">Löschen</button>':''}<button class="btn primary" id="saveUser">Speichern</button>`,modal=>{const syncRole=()=>{const admin=$('#userRole',modal).value==='admin';$('#userIpm',modal).disabled=admin;$$('[data-user-integration]',modal).forEach(e=>e.disabled=admin)};$('#userRole',modal).onchange=syncRole;syncRole();$('#saveUser',modal).onclick=async()=>{const payload={id:existing?.id,username:$('#userName',modal).value,password:$('#userPassword',modal).value,role:$('#userRole',modal).value,permissions:{ipmanager:$('#userIpm',modal).checked,integrations:$$('[data-user-integration]',modal).filter(e=>e.checked).map(e=>e.dataset.userIntegration)}};try{const d=await api('users/save',{body:payload});state.boot.users=d.users;closeModal();renderSettings();toast('Benutzer gespeichert.');}catch(e){toast(e.message,'error')}};$('#deleteUser',modal)?.addEventListener('click',async()=>{if(!confirm(t(`Benutzer „${existing.username}“ löschen?`)))return;try{const d=await api('users/delete',{body:{id:existing.id}});state.boot.users=d.users;closeModal();renderSettings();toast('Benutzer gelöscht.');}catch(e){toast(e.message,'error')}})});}
 
   function showModal(title, subtitle, bodyHtml, footerHtml = '', onMount = null) {
-    closeModal(); const wrap=document.createElement('div');wrap.className='modal-backdrop';wrap.id='modalBackdrop';wrap.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(subtitle||'')}</p></div><button class="modal-close" data-close-modal aria-label="Schließen">×</button></div><div class="modal-body">${bodyHtml}</div>${footerHtml?`<div class="modal-footer">${footerHtml}</div>`:''}</div>`;document.body.appendChild(wrap);wrap.addEventListener('mousedown',e=>{if(e.target===wrap)closeModal()});$$('[data-close-modal]',wrap).forEach(b=>b.addEventListener('click',closeModal));onMount?.(wrap);setTimeout(()=>wrap.querySelector('input,select,textarea,button')?.focus(),20);
+    closeModal(); const wrap=document.createElement('div');wrap.className='modal-backdrop';wrap.id='modalBackdrop';wrap.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(subtitle||'')}</p></div><button class="modal-close" data-close-modal aria-label="Schließen">×</button></div><div class="modal-body">${bodyHtml}</div>${footerHtml?`<div class="modal-footer">${footerHtml}</div>`:''}</div>`;document.body.appendChild(wrap);wrap.addEventListener('mousedown',e=>{if(e.target===wrap)closeModal()});$$('[data-close-modal]',wrap).forEach(b=>b.addEventListener('click',closeModal));onMount?.(wrap);setTimeout(()=>(wrap.querySelector('.modal-body :is(input,select,textarea):not([type=hidden])')||wrap.querySelector('.modal-body button:not(.info-btn),.modal-footer .primary,button'))?.focus(),20);
   }
   function closeModal(){document.getElementById('modalBackdrop')?.remove();}
 
@@ -1371,6 +1530,7 @@ const level = data.level || 'unknown', open = (data.services || []).flatMap(s =>
   document.addEventListener('visibilitychange',refreshDueWidgets);
   window.addEventListener('online',refreshDueWidgets);
   window.addEventListener('pengulab:fontscale',scheduleFit);
+  window.addEventListener('pengulab:theme-error',()=>toast('Das Theme konnte nicht gespeichert werden.','error'));
   window.addEventListener('hashchange',()=>{if(state.editMode)discardLayoutEdit({renderAfter:false});setViewFromHash();render();$('#sidebar')?.classList.remove('open')});
   boot();
 })();

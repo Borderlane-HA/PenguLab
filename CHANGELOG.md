@@ -1,18 +1,284 @@
+# 2.14.0 · 2026-12-27
+
+Mehrere Dashboard-Seiten, 22 Themes mit Umschalter in der Kopfzeile, eigenes Theme mit Hintergrundbild, Status an den Apps, Info-Knöpfe statt vorausgefüllter Felder und PenguLab als App auf dem Handy.
+
+## Aussehen
+
+- **Theme-Umschalter in der Kopfzeile** auf jeder Seite. Neben System, Hell und Dunkel gibt es Packeis und Hochkontrast, sieben aus dem Editor (Nord, Dracula, Tokyo Night, Catppuccin, Gruvbox, Solarized dunkel und hell) und zehn für den Serverkeller: Terminal, Bernstein-Monitor, Synthwave, Cyberdeck, Blaupause, Heimcomputer, Handheld, Bluescreen, Weltraum und E-Ink. Raster, Sterne, Bildzeilen und Zeichenregen lassen sich abschalten.
+- **Eigenes Theme** unter *Einstellungen → Themes*: vier Farben, Ecken, Schriftart und Effekt, auf Wunsch von einem fertigen Theme ausgehend. PenguLab warnt, wenn Text schlecht lesbar wird.
+- **Eigenes Hintergrundbild** mit Helligkeit, Unschärfe und Deckkraft der Kacheln. Es funktioniert mit jedem Theme.
+- Das Aussehen gehört zum Benutzerkonto. Administratoren können ihres zur Vorgabe für alle machen, die noch nichts gewählt haben.
+
+## Dashboard
+
+- **Mehrere Seiten** als Reiter, sortierbar, auf Wunsch nur für Administratoren. Kacheln lassen sich auf eine andere Seite verschieben.
+- **Überschrift** als neue Kachel, um eine Seite zu gliedern.
+- **Aufräumen** richtet Kanten, Größen und Abstände aus. **Rückgängig** (Strg + Z) nimmt jeden Schritt im Editor zurück.
+- **Vollbild** für Wandtablets, auch direkt über `?kiosk=1`, mit automatischem Seitenwechsel. Passt das Layout nicht in die Breite, wird es verkleinert. Über HTTPS bleibt der Bildschirm dabei an.
+- **Status an Apps**: PenguLab ruft jede App einmal pro Minute auf und zeigt einen grünen oder roten Punkt. Erst der zweite Fehlschlag zählt. Ausfälle stehen auch in PenguOps und gehen, falls eingerichtet, aufs Handy. Je App abschaltbar.
+- Pausieren und Anhalten von Pi-hole und AdGuard Home sitzen jetzt im Menü **⋯** der Kachel. „Schutz fortsetzen“ bleibt sichtbar.
+
+## Formulare
+
+- In den Feldern stehen keine Beispielwerte mehr. Neben jeder Beschriftung erklärt ein **Info-Knopf** beim Darüberfahren oder Antippen, was hineingehört, mit Beispiel. Das gilt für Apps, Widgets, alle Integrationen, IP-Manager, Benutzer und PenguOps.
+- Bei Integrationen steht dabei, wo man Token und Schlüssel findet und welche Rechte nötig sind.
+- Der IP-Manager schlägt die nächste freie Adresse vor, trägt sie aber nicht mehr ungefragt ein.
+
+## Handy
+
+- PenguLab lässt sich als App installieren. Android und Desktop-Browser verlangen dafür HTTPS, auf dem iPhone geht es über „Zum Home-Bildschirm“.
+- Ist der Server nicht erreichbar, erscheint eine eigene Seite, die sich von selbst wieder verbindet. Zwischengespeichert werden nur Programmdateien, nie Inhalte.
+
+## Nach dem Update
+
+1. Container neu bauen und starten (`docker compose up -d --build`). Der Statuspunkt an den Apps kommt vom Hintergrunddienst.
+2. Das bisherige Dashboard wird die erste Seite. Das gewählte Theme bleibt.
+3. Wer nginx mit PHP-FPM benutzt, ergänzt die Freigabeliste um die drei neuen Dateien, siehe README.
+
 # 2.13.0 · 2026-12-26
 
-PenguOps neu gebaut: Fragen an die KI mit Live-Abfragen in Home Assistant, OPNsense, Proxmox, PBS, Zabbix, Pi-hole, AdGuard Home, Docker und Portainer, Einstellungen und eigene KI-Hinweise je Dienst, Verlauf, Ausblick und Meldungen aufs Handy. Details: [Release Notes](RELEASE_NOTES_2.13.0.md).
+PenguOps neu gebaut: Fragen an die KI mit Live-Abfragen in Home Assistant, OPNsense, Proxmox, PBS, Zabbix, Pi-hole, AdGuard Home, Docker und Portainer, Einstellungen und eigene KI-Hinweise je Dienst, Verlauf, Ausblick und Meldungen aufs Handy.
+
+<details><summary>Alle Änderungen in 2.13.0</summary>
+
+PenguOps ist neu gebaut: Es fragt deine Dienste selbst ab, zeichnet den Verlauf auf, meldet sich auf dem Handy und beantwortet Fragen wie „Warum ist das Netzwerk so langsam?“ mit Live-Daten.
+
+### Fragen an die KI
+
+- Die KI sieht vor der Antwort **live in den Diensten nach** und kann dabei weiterfragen, zum Beispiel von einem langsamen Dienst über seinen Host zum Speicher. Jede Abfrage steht aufklappbar unter der Antwort, mit genau den Daten, die die KI gesehen hat.
+- **„Warum wurde die Automation ausgeführt?“** beantwortet PenguOps aus dem Ablaufprotokoll von Home Assistant: Auslöser mit Zustandswechsel, Bedingungen, Schritte, Fehler. Bei „Warum ging das Licht an?“ findet es Automation, Person oder Gerät dahinter.
+- **„Warum ist das Netzwerk so langsam?“** prüft Gateway, Paketverlust, Durchsatz, größte Verbraucher mit Gerätenamen, Firewall-Last, DNS und was sich zuletzt verändert hat.
+- Weitere Abfragen gibt es für Proxmox, Proxmox Backup Server, Zabbix, Pi-hole, AdGuard Home, Docker und Portainer.
+- Neben jedem Befund steht ein Knopf **Warum?**
+- Gespräche mit Rückfragen bleiben 30 Tage gespeichert.
+- Ollama, Claude, OpenAI, Gemini, IONOS und xAI. Kann ein Modell nicht selbst nachfragen, antwortet es mit den Daten, die PenguOps vorab passend zur Frage abruft.
+- Unter *Einstellungen* lässt sich notieren, was die KI über das Homelab wissen soll.
+
+### Einstellungen je Dienst
+
+- Abfrageintervall von 15 Sekunden bis 1 Stunde
+- KI darf den Dienst abfragen: ja oder nein, Protokolle getrennt davon
+- eigene Hinweise für die KI, mit Vorgabe und Rückkehr zur Vorgabe
+- Verlauf und Meldungen: an oder aus
+- „Hängt ab von“: Fällt der Host aus, melden sich seine Dienste nicht einzeln
+- Grenzwerte, Pflicht-Container, bis zu 20 Home-Assistant-Entitäten mit Suche, Wartung
+- Jede Abfrage der KI lässt sich von Hand ausprobieren
+
+### Lage, Verlauf, Ausblick
+
+- Neue Übersicht mit einem klaren Satz zum Zustand, offenen Befunden und den wichtigsten Werten jedes Dienstes.
+- Diagramme für 3 Stunden bis 1 Jahr, auch als Tabelle.
+- Ausblick: wann ein Speicher voll ist, und welcher Wert ungewöhnlich hoch liegt.
+- Neue Befunde: Gateway offline, Paketverlust, pausierter Werbeschutz, fehlgeschlagene Backups je Maschine, Umgebungen in Portainer, Zabbix-Probleme ab „Hoch“. CPU zählt als Mittel über 5 Minuten.
+- Der Verlauf speichert nur Zahlen und ist auf 200 MB begrenzt (einstellbar). Bei weniger als 300 MB freiem Platz pausiert er.
+
+### Meldungen
+
+- Über die Home-Assistant-App oder ntfy, mit Mindestschwere, Verzögerung, Ruhezeit und Entwarnung.
+- Täglicher Bericht, auf Wunsch von der KI zusammengefasst.
+
+### Datenschutz
+
+- PenguOps **liest nur**. Es startet, stoppt und ändert nichts.
+- Passwörter, Tokens und API-Keys werden aus allen Ergebnissen entfernt, bevor sie eine KI sieht.
+- Bei Cloud-Anbietern fragt PenguOps vor der ersten Frage um Erlaubnis und nennt, was übertragen wird. Mit Ollama im eigenen Netz verlässt nichts das Haus.
+- Fragen stellen und Einstellungen ändern können nur Administratoren. Andere Benutzer sehen Lage und Verlauf ihrer freigegebenen Integrationen.
+
+### Behoben
+
+- PenguOps landete auf dem Dashboard, wenn beim Aktualisieren Dateien fehlten. Dieses Paket bringt alle Dateien mit. Fehlen einmal welche, sagt PenguLab das jetzt.
+
+### Nach dem Update
+
+1. Container neu bauen und starten (`docker compose up -d --build`), damit Sammler und KI-Dienst die neue Version nutzen.
+2. Regeln, Befunde und KI-Profile bleiben erhalten. Alte Einzelanalysen aus 2.11 und 2.12 zeigt die neue Oberfläche nicht mehr an.
+3. Cloud-Profile brauchen einmalig die neue Freigabe.
+
+#### Rechte der API-Zugänge
+
+Fehlt ein Recht, antwortet PenguOps mit dem, was erreichbar ist, und nennt die Lücke.
+
+| Dienst | Für alle Abfragen nötig |
+|---|---|
+| Home Assistant | Token eines Benutzers mit Administratorrechten (Ablauf- und Fehlerprotokoll) |
+| OPNsense | Leserechte für Diagnose (ARP, Firewall-Log, Traffic, System) und Gateways |
+| Proxmox VE | Rolle `PVEAuditor` auf `/` |
+| Proxmox Backup Server | Rolle `Audit` auf `/` |
+| Zabbix | zusätzlich `event.get`, `item.get`, `history.get`, `trend.get`, falls die Rolle Methoden einschränkt |
+
+</details>
 
 # 2.12.0 · 2026-12-25
 
-Sicherheitsupdate: Das Datenverzeichnis war im Docker-Image ohne Anmeldung abrufbar. Dazu einstellbare Schriftgröße, korrekte Live-Werte und Offline-Anzeige, neue Zabbix-Auswertung, JSON-Widget mit Feldauswahl und SiteWatcher-Vorlage sowie Deutsch/Englisch. Details: [Release Notes](RELEASE_NOTES_2.12.0.md).
+Sicherheitsupdate: Das Datenverzeichnis war im Docker-Image ohne Anmeldung abrufbar. Dazu einstellbare Schriftgröße, korrekte Live-Werte und Offline-Anzeige, neue Zabbix-Auswertung, JSON-Widget mit Feldauswahl und SiteWatcher-Vorlage sowie Deutsch/Englisch.
+
+<details><summary>Alle Änderungen in 2.12.0</summary>
+
+**Sicherheitsupdate. Bitte zeitnah installieren.**
+
+### Sicherheit
+
+- **Datenverzeichnis war ohne Anmeldung abrufbar.** Der Webserver im Docker-Image lieferte jede Datei unterhalb von `/app` aus, auch `data/pengulab.sqlite` und `data/secret.key`. Ab 2.12.0 sind nur noch die Einstiegsseiten und Assets erreichbar (`router.php`).
+- Die alten Skripte unter `legacy/` waren ebenfalls offen. Sie sind gesperrt und nicht mehr im Image enthalten.
+- Nach fünf falschen Passwörtern wächst die Wartezeit von 30 Sekunden auf bis zu 15 Minuten, getrennt nach Benutzername und Adresse.
+- Hinter einem HTTPS-Proxy (`X-Forwarded-Proto: https`) werden Cookies als `Secure` gesetzt.
+
+**Nach dem Update:** War PenguLab für andere erreichbar, sollten die Passwörter geändert und die hinterlegten API-Tokens in den Diensten neu erstellt werden. Das Update kann nicht feststellen, ob jemand die Dateien geladen hat.
+
+### Schriftgröße
+
+- Neuer Knopf **Aa** oben rechts: 90 bis 150 %, gespeichert pro Benutzerkonto. Auch unter *Einstellungen → Darstellung*.
+- Eigene Größe pro Kachel: *Layout bearbeiten → Aa*, 70 bis 250 %.
+- Größere Schrift schneidet nichts ab. Reicht der Platz nicht, nimmt die Kachel die größte passende Schrift. Gleich große Kacheln derselben Art bleiben einheitlich.
+- Kleinstschrift mit 7 und 8 px gibt es nicht mehr, das Minimum bei 100 % ist 9 px.
+
+### Dashboard
+
+- **Behoben: Live-Werte froren ein.** Jede Abfrage verlängerte den Zwischenspeicher. War das Intervall kürzer als 30 Sekunden, kamen keine neuen Werte an, solange das Dashboard offen war. Betroffen waren vor allem Pi-hole, AdGuard Home, OPNsense und Proxmox sowie die Bewertung in PenguOps.
+- **Behoben: Ausgefallene Dienste blieben „Online“.** Alle Live-Widgets zeigen jetzt einheitlich *Offline · Stand 12:02* mit den letzten Werten in Grau und erholen sich von selbst. Die Statusanzeige oben nennt die Zahl der gestörten Dienste.
+- **Behoben:** vereinzelte Meldung „database is locked“.
+- Das eingestellte Intervall gilt nun auch, wenn es nie gespeichert wurde. Nach einem Wechsel zurück in den Tab wird sofort aktualisiert.
+- Listen behalten beim Aktualisieren ihre Scrollposition.
+- Schnellerer Start: App-Kacheln brauchen keine eigene Anfrage mehr, CSS und JavaScript werden komprimiert und zwischengespeichert.
+
+### Zabbix
+
+- Zählt wie *Monitoring → Probleme*: ohne Probleme deaktivierter Hosts, Items und Trigger, ohne abhängige, unterdrückte und Symptom-Probleme. **Die Zahlen können deshalb deutlich niedriger sein als bisher.**
+- Problemliste mit Hostname, Datum und Link, die schwersten zuerst. Bestätigte Probleme sind markiert.
+- „Hosts“ zeigt die überwachten Hosts. Deaktivierte, nicht erreichbare und Hosts in Wartung stehen darunter.
+- Neue Optionen: Mindest-Schweregrad, Sortierung, bestätigte und unterdrückte Probleme.
+- Der API-Token braucht zusätzlich `trigger.get`, falls seine Rolle Methoden einschränkt. Fehlt das Recht, steht „ungefiltert“ im Widget.
+
+### JSON-Widget und SiteWatcher (#1)
+
+- Beliebige Werte aus einer JSON-Antwort anzeigen, auch verschachtelt, mit Name, Einheit, Nachkommastellen, Bedingung und Link.
+- *Werte aus URL laden* zeigt die Antwort zum Anklicken.
+- Vorlage für SiteWatcher. Fehlende Daten erscheinen als „unbekannt“, nie als 0 %.
+- Anleitung: [docs/JSON_API.md](docs/JSON_API.md)
+
+### Sprache
+
+- Oberfläche komplett auf Deutsch oder Englisch, umschaltbar unter *Einstellungen → Darstellung*.
+
+### Upgrade-Hinweise
+
+- Bestehende Dashboards, Apps und Integrationen bleiben unverändert.
+- Docker: Image aktualisieren genügt. Wer in der Compose-Datei ein eigenes `command` mit `php -S` nutzt, braucht nichts zu ändern; der Schutz wird automatisch ergänzt.
+- Eigene Installation mit `php -S`: künftig mit `php -S 0.0.0.0:8080 -t . router.php` starten. Apache nutzt die mitgelieferte `.htaccess`. Für nginx steht ein Beispiel im [README](README.md#security).
+- Das JSON-Widget wird ohne eigene Einstellung alle 30 statt alle 10 Sekunden aktualisiert.
+- Vor dem Update das `data`-Verzeichnis sichern.
+
+</details>
 
 # 2.11.0 · 2026-09-29
 
-Optionales PenguOps Health Center mit nachvollziehbarem Score, Regeln, Befundverlauf, Hintergrund-Collector und AI Model Hub für Ollama, OpenAI, Claude, Gemini, IONOS und xAI. Details: [Release Notes](RELEASE_NOTES_2.11.0.md).
+Optionales PenguOps Health Center mit nachvollziehbarem Score, Regeln, Befundverlauf, Hintergrund-Collector und AI Model Hub für Ollama, OpenAI, Claude, Gemini, IONOS und xAI.
+
+<details><summary>Alle Änderungen in 2.11.0</summary>
+
+PenguOps ergänzt PenguLab um ein optionales, zunächst rein lesendes Homelab Health Center. Das Add-on nutzt die bereits eingerichteten Integrationen und führt deren verfügbare Messwerte in einer nachvollziehbaren Teilbewertung zusammen.
+
+### Neu
+
+- Health Score mit sichtbaren Abzügen: 15 Punkte je kritischem Befund und 5 Punkte je Warnung.
+- Unbekannte, fehlende oder über fünf Minuten alte Daten werden niemals als gesund gewertet.
+- Befundverlauf mit erstem und letztem Auftreten, Erholung und 90 Tagen Aufbewahrung.
+- Regeln pro Integration: Warn-/Kritisch-Grenzen, Pflicht-VMs oder -Container, ausgewählte Home-Assistant-Entitäten, Toleranzzeit, Wartungsfenster und Ausnahmen.
+- Zusätzliche Detaildaten aus Proxmox, Docker und Portainer ohne zweite Abfrage derselben API-Antwort.
+- Getrennte Hintergrundprozesse für Erfassung und KI-Analyse; langsame lokale Modelle blockieren weder Dashboard noch Monitoring.
+- Dashboard-Widget „Homelab Health“ und eigener Eintrag unter Add-ons.
+- AI Model Hub mit Ollama, OpenAI, Claude/Anthropic, Google Gemini, IONOS AI Model Hub und xAI.
+- Live-Modellabfrage, manuell wählbare Modell-ID, Zeit- und Tokenlimits, Jobstatus und Abbruch.
+- Verbindliche Datenvorschau vor jeder externen Analyse. Es werden nur freigegebene Dienstnamen, Zustände, Messzeiten, Prüfungen und Befunde übermittelt – keine Zugangsdaten, URLs oder Rohlogs.
+
+### Betrieb
+
+Nach dem Update `PenguOps` im PenguHub installieren. Beim offiziellen Docker-Image starten Collector und AI-Worker automatisch mit dem Container. Bei manueller PHP-Installation werden sie separat ausgeführt:
+
+```sh
+php bin/penguops-worker.php
+php bin/penguops-worker.php --ai
+```
+
+Beide Kommandos sind dauerhaft laufende Prozesse und sollten durch systemd, Supervisor oder einen vergleichbaren Prozessmanager überwacht werden. Für einen einzelnen Erfassungsdurchlauf steht `--once` zur Verfügung.
+
+### Bewertungsgrenzen
+
+PenguOps bewertet nur tatsächlich verfügbare APIs und aktivierte Regeln. Ein hoher Score ist keine vollständige Sicherheits-, Backup- oder Verfügbarkeitsgarantie. Insbesondere werden Neustart-Schleifen oder Backup-Alter nur dann bewertet, wenn ein Connector diese Information zuverlässig liefert. Ein nicht erreichbares API beweist keinen Ausfall des dahinterliegenden Dienstes.
+
+### Sicherheit
+
+- KI-Schlüssel werden mit dem bestehenden PenguLab-Schlüsselspeicher verschlüsselt.
+- Nicht-Administratoren sehen nur Integrationen, für die sie bereits berechtigt sind; Regeln und AI Model Hub sind Administratoren vorbehalten.
+- Cloud-Anbieter benötigen HTTPS. Bei Änderung von Anbieter oder Basis-URL muss der Schlüssel erneut eingegeben werden.
+- KI-Ausgaben sind Hinweise und Hypothesen. PenguOps führt keine vorgeschlagenen Aktionen aus.
+
+### Upgrade-Hinweis
+
+Das Update ist additiv. Es verändert bestehende Apps, Integrationen und Dashboard-Positionen nicht. Das Add-on legt seine Tabellen erst bei der Installation an. Vor jedem Update bleibt eine Sicherung des persistenten `data`-Verzeichnisses empfohlen.
+
+</details>
 
 # 2.10.0 · 2026-09-12
 
-Schnellerer Dashboard-Editor, magnetisches Ausrichten, identische Editor-Geometrie, reparierter Polling-Lebenszyklus sowie ioBroker- und Node-RED-Datenpunkt-Widgets. Details: [Release Notes](RELEASE_NOTES_2.10.0.md).
+Schnellerer Dashboard-Editor, magnetisches Ausrichten, identische Editor-Geometrie, reparierter Polling-Lebenszyklus sowie ioBroker- und Node-RED-Datenpunkt-Widgets.
+
+<details><summary>Alle Änderungen in 2.10.0</summary>
+
+### Dashboard-Editor
+
+- Eine Aktualisierung pro Bildschirmbild statt einer Neuberechnung bei jedem
+  Pointer-Event. Unveränderte Rasterpositionen und Widgets werden übersprungen.
+- Kollisionsauflösung reserviert unbeteiligte Karten und sucht freie Kanten
+  statt Hunderte von Rasterzeilen abzutasten.
+- Magnetische Kanten, Mittellinien, gleiche Breiten/Höhen und vorhandene Abstände
+  mit sichtbaren Hilfslinien. Fangbereich ca. 9 px, Haltebereich 16 px.
+- **Alt** unterdrückt den Magneten; das bestehende 8-Pixel-Raster bleibt erhalten.
+- Fokussierte Karte mit **Pfeiltasten** um 8 px verschieben; **Shift + Pfeil**
+  um 32 px. **↔** öffnet genaue Position/Größe in 8-Pixel-Schritten.
+- Keine zusätzlichen Inhaltsüberschriften im Editor; vorhandene echte Titel
+  bleiben gleich. Werkzeuge liegen über der Karte. Kein dauerhaftes Wackeln.
+- Abbrechen einer Desktop-Geste per Escape oder Pointer-Cancel.
+- App-Gruppen entstehen nach 650 ms im mittleren Bereich einer Zielkarte.
+
+### Aktualisierungen
+
+- Timer werden vor einem Dashboard-Neuaufbau beendet. Kein Anwachsen der
+  Polling-Intervalle beim wiederholten Bearbeiten oder Speichern.
+- Bestehende Widget-Inhalte werden beim Moduswechsel erhalten.
+- Sequenzielles Polling je Widget; Pausierung bei verborgenem Tab und während
+  einer Desktop-Geste. Laufende Antworten dürfen veraltete Ansichten nicht
+  überschreiben. Gleiche Daten werden nicht erneut gerendert.
+- Docker startet den vorhandenen PHP-Server mit `PHP_CLI_SERVER_WORKERS=4`
+  (über die Container-Umgebung anpassbar).
+- Datenabfragen geben die PHP-Session frei, damit langsame Integrationen keine
+  Layout-Speicheranfragen in derselben Session blockieren.
+  Hintergrund zur Worker-Einstellung: https://www.php.net/manual/en/features.commandline.webserver.php
+
+### Neue Integrationen
+
+**ioBroker REST-API 4.0.2:** Datenpunkte mit Filter auswählen, Werte anzeigen,
+Schalter, Zahlenfelder und Buttons steuern.
+
+**Node-RED 5.0.7:** Importierbarer Bridge-Flow für ausdrücklich bereitgestellte
+Werte und Aktionen. Einrichtung: [docs/SMART_HOME.md](docs/SMART_HOME.md).
+
+### Update
+
+Dies ist das vollständige Quellcodepaket. Ein veröffentlichtes Docker-Image
+oder GitHub-Release ist damit noch nicht erstellt. Das Paket kann wie bisher
+ins Repository übernommen und über dessen Build veröffentlicht werden.
+
+Bei einer Installation aus Quellcode die Programmdateien aktualisieren und
+**das bestehende Datenverzeichnis einschließlich SQLite-Datenbank und
+Verschlüsselungsschlüssel behalten**. Bei Docker aus diesem Ordner neu bauen
+und das bisherige Datenvolume weiterverwenden. Die Datei `assets/js/layout.js`
+muss zusammen mit den übrigen Programmdateien ausgeliefert werden.
+
+Gespeicherte 8-Pixel-Layouts benötigen keine Migration. Die neuen Pakete werden
+anschließend unter PenguHub angeboten und dort bei Bedarf installiert.
+
+</details>
 
 # Changelog
 
