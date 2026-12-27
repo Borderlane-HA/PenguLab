@@ -1,7 +1,12 @@
 .git
 .github
 README.md
+docs
+legacy
+tests
+data
 *.zip
 *.tar
 *.gz
 *.png
+!favicon.png
